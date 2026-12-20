@@ -20,6 +20,7 @@ const OUT = path.join(ROOT, 'sim', '.out');
 const demo = process.argv.includes('--demo');
 const verbose = process.argv.includes('--verbose');
 const HARD_TIMEOUT_MS = 150_000;
+const MAX_SKEW_MS = 1000;
 // Full Chromium in new headless mode (installed by `npx playwright install chromium`).
 // It behaves like desktop Chrome; the minimal headless shell does not run
 // requestAnimationFrame / device enumeration reliably for this workload.
@@ -103,6 +104,11 @@ async function main() {
     }),
   );
 
+  // Warm up each browser's capture stack once (the first getUserMedia() is
+  // slow on hosted runners), so the real starts below happen close together.
+  await Promise.all(
+    phones.map((p) => p.page.evaluate(() => navigator.mediaDevices.getUserMedia({ audio: true }).then((st) => st.getTracks().forEach((t) => t.stop())))),
+  );
   // consent tap on every phone at (almost) the same moment
   await Promise.all(phones.map((p) => p.page.click('#start')));
   // The click returns before the async getUserMedia() resolves; wait for every
@@ -116,10 +122,14 @@ async function main() {
   );
   const starts = await Promise.all(phones.map((p) => p.page.evaluate(() => window.__phone.captureStartMs)));
   phones.forEach((p, i) => (p.captureStartMs = starts[i]));
-  const ref = Math.min(...starts);
-  const skew = Math.max(...starts) - ref;
+  // Timeline clock = the LAST phone to start: every phone's file is then at
+  // most `skew` ahead of it, and the checks shrink their windows by that.
+  const ref = Math.max(...starts);
+  const skew = ref - Math.min(...starts);
   log(`${phones.length} phones capturing, start skew ${skew} ms`);
-  if (!(skew < 3000)) throw new Error(`phones started capturing ${skew} ms apart; the timeline needs them within 3 s`);
+  if (!(skew <= MAX_SKEW_MS)) {
+    throw new Error(`phones started capturing ${skew} ms apart (max ${MAX_SKEW_MS} ms): the simulated room would not be consistent`);
+  }
   const fileTime = () => (Date.now() - ref) / 1000;
 
   await hub.waitForFunction((n) => window.__rr.phones().filter((p) => p.conn === 'connected').length === n, phones.length, { polling: 200,
@@ -170,7 +180,7 @@ async function main() {
   fs.writeFileSync(path.join(OUT, 'samples.json'), JSON.stringify({ ref, skew, events, samples }, null, 1));
   if (samples.length < 50) await printDiagnostics(hub, phones, samples, fileTime());
 
-  const results = demo ? [] : evaluate(samples, phones);
+  const results = demo ? [] : evaluate(samples, phones, skew / 1000);
   if (demo) await makeDemo({ hub, hubCtx, videoT0, tapT0, wavB64, ref });
   return results;
 
@@ -209,11 +219,12 @@ async function printDiagnostics(hub, phones, samples, now) {
 }
 
 // ---------- checks ----------
-function evaluate(samples, phones) {
+function evaluate(samples, phones, skewS) {
   const results = [];
   const check = (name, pass, detail) => results.push({ name, pass, detail });
   const byKey = Object.fromEntries(phones.map((p) => [p.key, p]));
-  const inWin = (w) => samples.filter((s) => s.ft >= w.from && s.ft <= w.to);
+  // phones' files run up to skewS ahead of the timeline clock
+  const inWin = (w) => samples.filter((s) => s.ft >= w.from && s.ft <= w.to - skewS);
 
   // 1. selection follows the talker
   for (const w of EXPECT) {
@@ -251,7 +262,7 @@ function evaluate(samples, phones) {
   const steady = [];
   // skip samples whose 170 ms analyser window may span a switch
   const settled = samples.filter((s, i) => i >= 3 && !s.fading && samples[i - 3].switches === s.switches);
-  for (const w of EXPECT) steady.push(...settled.filter((s) => s.ft >= w.from && s.ft <= w.to && !s.gated && s.active === byKey[w.expect].name));
+  for (const w of EXPECT) steady.push(...settled.filter((s) => s.ft >= w.from && s.ft <= w.to - skewS && !s.gated && s.active === byKey[w.expect].name));
   let leaks = 0;
   let absent = 0;
   let worstGap = Infinity;
