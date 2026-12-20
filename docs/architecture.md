@@ -115,11 +115,15 @@ Then the decision:
 
 * Candidates are mics that are not muted and have `speech`.
 * With no active mic yet, the loudest candidate is selected at once.
-* Otherwise the loudest candidate other than the active mic becomes *pending*
-  when its smoothed level is at least 4 dB above the active mic's. It must stay
-  pending (same mic, still 4 dB louder) for 150 ms, and 400 ms must have passed
-  since the last switch. A 3 dB advantage never switches; a 140 ms burst never
-  switches.
+* Otherwise every other mic collects *evidence*: +20 ms for each block in
+  which it is over its speech threshold and its smoothed level is at least
+  4 dB above the active mic's, -10 ms (half rate) for each block in which it
+  is not, reset when it stops speaking. A mic with 150 ms of evidence takes
+  over once 400 ms have passed since the last switch. A sustained advantage
+  therefore switches after exactly 150 ms (the 8th block), a 3 dB advantage
+  never switches and a 140 ms burst never switches, while phones whose streams
+  arrive ~100 ms apart (different network jitter buffers) still switch
+  correctly although their syllables do not line up block by block.
 * If nobody speaks, nothing changes: the last talker's mic stays selected (no
   hunting between quiet mics).
 * Muting the active phone switches away immediately; muted phones are never

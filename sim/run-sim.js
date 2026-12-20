@@ -20,7 +20,7 @@ const OUT = path.join(ROOT, 'sim', '.out');
 const demo = process.argv.includes('--demo');
 const verbose = process.argv.includes('--verbose');
 const HARD_TIMEOUT_MS = 150_000;
-const MAX_SKEW_MS = 1000;
+const MAX_SKEW_MS = 1500;
 // Full Chromium in new headless mode (installed by `npx playwright install chromium`).
 // It behaves like desktop Chrome; the minimal headless shell does not run
 // requestAnimationFrame / device enumeration reliably for this workload.
@@ -301,7 +301,7 @@ async function makeDemo({ hub, hubCtx, videoT0, tapT0, wavB64, ref }) {
   const wav = path.join(OUT, 'hub-output.wav');
   fs.writeFileSync(wav, Buffer.from(wavB64, 'base64'));
   const docs = path.join(ROOT, 'docs');
-  // clip: from 2.5 s before A starts talking, 30 s long (file time)
+  // clip: from 0.5 s before A starts talking (file time 2.5 s), 30 s long
   const clipStartVideo = (ref - videoT0) / 1000 + 2.5;
   let clipStartAudio = (ref - tapT0) / 1000 + 2.5;
   const dur = 30;

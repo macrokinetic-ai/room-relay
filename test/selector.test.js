@@ -101,6 +101,29 @@ describe('pauses', () => {
   });
 });
 
+describe('streams arriving at different times', () => {
+  test('the nearest phone wins even when its stream is 80 ms out of step with a neighbour', () => {
+    const sel = new MicSelector();
+    ['near', 'neighbour'].forEach((id) => sel.addMic(id));
+    run(sel, 60, () => ({ near: -55, neighbour: -55 }));
+    // the neighbour was active (it spoke last)
+    run(sel, 30, () => ({ near: -40, neighbour: -18 }));
+    run(sel, 30, () => ({ near: -55, neighbour: -55 }));
+    assert.equal(sel.active, 'neighbour');
+    // the talker at 'near' speaks in 120 ms syllables with 60 ms gaps; the
+    // neighbour hears the same speech 5 dB down but 80 ms (4 blocks) later,
+    // so 'near' is never 4 dB ahead for 150 ms in one go
+    const syl = (i) => i >= 0 && i % 9 < 6;
+    let at = -1;
+    for (let i = 0; i < 100 && at < 0; i++) {
+      const d = sel.update({ near: syl(i) ? -18 : -55, neighbour: syl(i - 4) ? -23 : -55 });
+      if (d.switched) at = i;
+    }
+    assert.equal(sel.active, 'near');
+    assert.ok(at * 20 <= 800, `switched after ${(at + 1) * 20} ms`);
+  });
+});
+
 describe('hold time', () => {
   test('no second switch within 400 ms of a switch', () => {
     const sel = settledPair();
