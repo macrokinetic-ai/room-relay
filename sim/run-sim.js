@@ -105,11 +105,21 @@ async function main() {
 
   // consent tap on every phone at (almost) the same moment
   await Promise.all(phones.map((p) => p.page.click('#start')));
+  // The click returns before the async getUserMedia() resolves; wait for every
+  // phone to report its capture start (slow on hosted CI runners).
+  await Promise.all(
+    phones.map((p) =>
+      p.page.waitForFunction(() => window.__phone && window.__phone.captureStartMs, null, { polling: 100, timeout: 30000 }).catch(async () => {
+        throw new Error(`${p.name} never started capturing: ${JSON.stringify(await phoneDiag(p))}`);
+      }),
+    ),
+  );
   const starts = await Promise.all(phones.map((p) => p.page.evaluate(() => window.__phone.captureStartMs)));
   phones.forEach((p, i) => (p.captureStartMs = starts[i]));
   const ref = Math.min(...starts);
   const skew = Math.max(...starts) - ref;
   log(`${phones.length} phones capturing, start skew ${skew} ms`);
+  if (!(skew < 3000)) throw new Error(`phones started capturing ${skew} ms apart; the timeline needs them within 3 s`);
   const fileTime = () => (Date.now() - ref) / 1000;
 
   await hub.waitForFunction((n) => window.__rr.phones().filter((p) => p.conn === 'connected').length === n, phones.length, { polling: 200,
@@ -158,6 +168,7 @@ async function main() {
 
   fs.mkdirSync(OUT, { recursive: true });
   fs.writeFileSync(path.join(OUT, 'samples.json'), JSON.stringify({ ref, skew, events, samples }, null, 1));
+  if (samples.length < 50) await printDiagnostics(hub, phones, samples, fileTime());
 
   const results = demo ? [] : evaluate(samples, phones);
   if (demo) await makeDemo({ hub, hubCtx, videoT0, tapT0, wavB64, ref });
@@ -168,6 +179,33 @@ async function main() {
     p.killed = true;
     p.server.process().kill('SIGKILL');
   }
+}
+
+// ---------- diagnostics ----------
+async function phoneDiag(p) {
+  if (p.killed) return { name: p.name, killed: true };
+  return p.page
+    .evaluate(() => ({
+      captureStartMs: window.__phone?.captureStartMs ?? null,
+      connection: window.__phone?.connection ?? 'no test hook',
+      warnings: window.__phone?.warnings() ?? [],
+      consentError: document.getElementById('consent-error')?.textContent || null,
+      screen: ['consent', 'live', 'ended'].find((id) => !document.getElementById(id).hidden),
+    }))
+    .then((d) => ({ name: p.name, ...d }))
+    .catch((e) => ({ name: p.name, error: e.message }));
+}
+
+async function printDiagnostics(hub, phones, samples, now) {
+  console.log(`\nDIAGNOSTIC: only ${samples.length} hub samples collected (timeline clock at ${now.toFixed(1)} s)`);
+  const h = await hub
+    .evaluate(() => {
+      const m = window.__rr.measure();
+      return { ctxState: m.ctxState, sinkId: m.sinkId, ctxTime: m.ctxTime, frames: m.frames, active: m.active, outputDb: m.outputDb, phones: window.__rr.phones() };
+    })
+    .catch((e) => ({ error: e.message }));
+  console.log('  hub:', JSON.stringify(h));
+  for (const p of phones) console.log('  phone:', JSON.stringify(await phoneDiag(p)));
 }
 
 // ---------- checks ----------
@@ -187,7 +225,7 @@ function evaluate(samples, phones) {
     check(`selection: ${w.what}`, win.length >= 5 && frac >= 0.9, `${(frac * 100).toFixed(0)}% of ${win.length} samples on ${want} (seen: ${seen})`);
   }
   const wrong = samples.filter((s) => s.active === byKey.d.name || s.active === byKey.e.name);
-  check('selection: steady fan noise and the dead mic are never selected', wrong.length === 0, `${wrong.length} samples`);
+  check('selection: steady fan noise and the dead mic are never selected', samples.length >= 200 && wrong.length === 0, `${wrong.length} of ${samples.length} samples`);
 
   // 2. disconnect recovery
   const kill = TIMELINE.killAt;
@@ -233,7 +271,7 @@ function evaluate(samples, phones) {
   );
   const overlapMax = Math.max(...samples.map((s) => s.overlapSamples));
   const switches = Math.max(...samples.map((s) => s.switches));
-  check('output: mics overlap only inside crossfades', overlapMax <= switches * 480, `${overlapMax} overlapping samples over ${switches} switches (<= 480 each)`);
+  check('output: mics overlap only inside crossfades', switches >= 4 && overlapMax <= switches * 480, `${overlapMax} overlapping samples over ${switches} switches (<= 480 each)`);
 
   // 4. half-duplex gating
   for (const g of GATE_EXPECT) {

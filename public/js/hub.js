@@ -515,6 +515,7 @@ if (testMode) {
         t: Date.now(),
         ctxTime: hub.ctx.currentTime,
         ctxState: hub.ctx.state,
+        sinkId: typeof hub.ctx.sinkId === 'string' ? hub.ctx.sinkId || 'default' : 'n/a',
         active,
         fading: !!snap?.fading,
         gated: !!snap?.gated,
