@@ -92,6 +92,8 @@ All parameters are in `DEFAULTS` in `lib/selector.js`.
 | `floorRiseDbPerSec` | 3 dB/s | the noise floor creeps up slowly, so speech is not learned as noise |
 | `floorFallMs` | 80 ms | ...and follows quieter blocks down quickly |
 | `digitalSilenceDb` | -100 dBFS | blocks below this are "no signal" (stream not flowing yet, muted track, dead mic) and never move a mic's floor |
+| `warmupMs` | 1000 ms | after a mic's signal starts, its floor follows the level both ways and it cannot be speech yet (codec and jitter buffer settling) |
+| `dropoutDb` / `dropoutMaxMs` | 12 dB / 1000 ms | a sudden drop more than 12 dB below the floor is treated as a stream hiccup (concealment fading out), not as the room getting quieter: for up to 1 s it does not move the floor, then the mic re-warms for 300 ms. A real drop that lasts longer than 1 s is followed. |
 | `switchMarginDb` | 4 dB | a candidate must be at least this much louder than the active mic |
 | `switchMs` | 150 ms | ...for 150 ms in a row (the 8th consecutive 20 ms block) |
 | `holdMs` | 400 ms | no further switch for 400 ms after a switch |

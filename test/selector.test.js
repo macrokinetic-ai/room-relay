@@ -235,9 +235,17 @@ describe('adaptive noise floor', () => {
     assert.equal(speechBlocks, 0, 'steady louder noise is not speech after adapting');
     assert.ok(Math.abs(t.floorDb - -25) < 2, `floor tracked up to ${t.floorDb}`);
 
-    // noise drops again: floor follows down quickly (< 0.5 s)
+    // noise drops by 30 dB: first assumed to be a stream dropout (1 s),
+    // then the floor follows down quickly
+    for (let i = 0; i < 50; i++) t.update(noisy(-55));
+    assert.ok(t.floorDb > -30, 'a sudden 30 dB drop is first treated as a dropout');
     for (let i = 0; i < 25; i++) t.update(noisy(-55));
     assert.ok(t.floorDb < -50, `floor tracked down to ${t.floorDb}`);
+    // a smaller drop (8 dB) is followed at once
+    const u = new LevelTracker();
+    for (let i = 0; i < 100; i++) u.update(noisy(-40));
+    for (let i = 0; i < 25; i++) u.update(noisy(-48));
+    assert.ok(u.floorDb < -46, `floor followed an 8 dB drop to ${u.floorDb}`);
   });
 
   test('speech on top of noise is detected and does not drag the floor up', () => {
@@ -276,6 +284,23 @@ describe('adaptive noise floor', () => {
       if (t.speech) speech++;
     }
     assert.equal(speech, 0);
+  });
+
+  test('a stream hiccup (concealment fading out) does not drag the floor down', () => {
+    const t = new LevelTracker();
+    const rand = rng(9);
+    for (let i = 0; i < 150; i++) t.update(-30 + (rand() - 0.5)); // fan noise, adapted
+    for (let i = 0; i < 15; i++) t.update(-55 - i); // 300 ms stall: concealment fades out
+    let lastSpeech = -1;
+    let lastOver = -1;
+    for (let i = 0; i < 150; i++) {
+      t.update(-30 + (rand() - 0.5)); // the same noise is back
+      if (t.speech) lastSpeech = i;
+      if (t.over) lastOver = i;
+    }
+    assert.ok(t.floorDb > -32, `floor kept through the hiccup (${t.floorDb})`);
+    assert.equal(lastOver, -1, 'never a switch candidate');
+    assert.equal(lastSpeech, -1, 'never speech');
   });
 
   test('a mic that has never had signal is not a fallback choice', () => {
