@@ -20,8 +20,8 @@ const OUT = path.join(ROOT, 'sim', '.out');
 const demo = process.argv.includes('--demo');
 const verbose = process.argv.includes('--verbose');
 const HARD_TIMEOUT_MS = 150_000;
-const MAX_SKEW_MS = 400;
-const START_ATTEMPTS = 4;
+const MAX_SKEW_MS = 150;
+const START_ATTEMPTS = 6;
 // Full Chromium in new headless mode (installed by `npx playwright install chromium`).
 // It behaves like desktop Chrome; the minimal headless shell does not run
 // requestAnimationFrame / device enumeration reliably for this workload.
