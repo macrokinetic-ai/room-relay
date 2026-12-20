@@ -174,8 +174,9 @@ summary in [docs/roadmap.md](docs/roadmap.md).
 
 ## Compatibility
 
-Phones: works in recent mobile Safari on iOS and Chrome on Android. Hub:
-desktop Chrome. Server: Node.js 24 or later.
+Phones: built for recent mobile Safari on iOS and Chrome on Android (not yet
+verified on real phones; see the 2027 roadmap). Hub: desktop Chrome. Server:
+Node.js 24 or later.
 
 Product names mentioned in this project are trademarks of their respective
 owners. They are used only to describe compatibility; this project is not
