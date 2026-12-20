@@ -286,22 +286,28 @@ function evaluate(samples, phones, skewS) {
   // skip samples whose 170 ms analyser window may span a switch
   const settled = samples.filter((s, i) => i >= 3 && !s.fading && samples[i - 3].switches === s.switches);
   for (const w of EXPECT) steady.push(...settled.filter((s) => s.ft >= w.from && s.ft <= w.to - skewS && !s.gated && s.active === byKey[w.expect].name));
+  // Reference = the typical level of the selected phone's own marker. Every
+  // other marker must stay 30 dB below it. (Comparing with the same sample's
+  // own marker would make one weak sample, e.g. a codec hiccup on the
+  // selected phone, look like a leak.)
+  const owns = steady.map((s) => s.markers[s.active]).filter(Number.isFinite).sort((a, b) => a - b);
+  const ref = owns.length ? owns[Math.floor(owns.length / 2)] : -Infinity;
   let leaks = 0;
   let absent = 0;
-  let worstGap = Infinity;
+  let loudestOther = -Infinity;
   for (const s of steady) {
-    const own = s.markers[s.active];
-    if (!(own > -75)) absent++;
+    if (!(s.markers[s.active] > -75)) absent++;
     for (const [name, db] of Object.entries(s.markers)) {
       if (name === s.active) continue;
-      worstGap = Math.min(worstGap, own - db);
-      if (db > own - 30) leaks++;
+      loudestOther = Math.max(loudestOther, db);
+      if (db > ref - 30) leaks++;
     }
   }
   check(
     'output: only the selected phone is audible (marker tones)',
     steady.length >= 40 && leaks === 0 && absent === 0,
-    `${steady.length} samples; selected marker missing in ${absent}; other markers within 30 dB in ${leaks}; worst separation ${worstGap.toFixed(1)} dB`,
+    `${steady.length} samples; selected marker typically ${ref.toFixed(1)} dB, missing in ${absent}; ` +
+      `other markers within 30 dB of it in ${leaks}; loudest other ${loudestOther.toFixed(1)} dB (separation ${(ref - loudestOther).toFixed(1)} dB)`,
   );
   const overlapMax = Math.max(...samples.map((s) => s.overlapSamples));
   const switches = Math.max(...samples.map((s) => s.switches));
