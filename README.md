@@ -186,4 +186,4 @@ affiliated with or endorsed by them.
 
 MIT, see [LICENSE](LICENSE).
 
-Benny Chan - MacroKinetic, London
+Benny Chan – MacroKinetic MediaTech Limited, London
