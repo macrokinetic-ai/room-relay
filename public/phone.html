@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>room-relay mic</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="phone">
+  <main id="consent" class="screen">
+    <h1>Use this phone as a room microphone?</h1>
+    <ul class="facts">
+      <li>Your microphone is streamed live, over this local network only, to the hub computer in this room.</li>
+      <li><strong>Nothing is recorded</strong> by default. No analytics, no accounts, no internet services.</li>
+      <li>You can mute or stop at any time. Closing this page stops the microphone.</li>
+      <li>Keep this page open, in front and with the screen on, or the microphone may stop.</li>
+    </ul>
+    <label class="field">
+      <span>Name shown on the hub</span>
+      <input id="name" maxlength="40" autocomplete="off" placeholder="e.g. Window end">
+    </label>
+    <button id="start" class="primary big" type="button">Allow microphone and join</button>
+    <p id="consent-error" class="error" hidden></p>
+    <p id="no-token" class="error" hidden>This link is missing its session code. Scan the QR code on the hub screen again.</p>
+  </main>
+
+  <main id="live" class="screen" hidden>
+    <header class="bar">
+      <span id="phone-name" class="title"></span>
+      <span id="conn" class="pill">Connecting</span>
+    </header>
+    <div id="live-badge" class="live-badge" hidden>LIVE - you are the active mic</div>
+    <div class="meter" aria-label="Microphone level"><div id="meter-fill" class="meter-fill"></div></div>
+    <button id="mute" class="mute" type="button" aria-pressed="false">
+      <span id="mute-label">Mute</span>
+    </button>
+    <dl class="info">
+      <dt>Speaker</dt><dd id="speaker-state">Off</dd>
+      <dt>Screen</dt><dd id="wake-state">-</dd>
+    </dl>
+    <button id="stop" class="secondary" type="button">Stop and leave</button>
+  </main>
+
+  <main id="ended" class="screen" hidden>
+    <h1 id="ended-title">Stopped</h1>
+    <p id="ended-text">The microphone is off. Nothing was recorded.</p>
+    <button id="rejoin" class="primary big" type="button">Join again</button>
+  </main>
+
+  <div id="warning" class="warning" role="alert" hidden>
+    <div class="warning-box">
+      <strong id="warning-title">Microphone stopped</strong>
+      <p id="warning-text"></p>
+      <button id="warning-action" class="primary" type="button" hidden>Restart microphone</button>
+    </div>
+  </div>
+
+  <script type="module" src="/js/phone.js"></script>
+</body>
+</html>

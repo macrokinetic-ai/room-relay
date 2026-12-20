@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>room-relay hub</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="hub">
+  <header class="hub-bar">
+    <div class="brand">room-relay <span class="muted">hub</span></div>
+    <div class="status-strip">
+      <span class="stat"><span class="k">Active mic</span><span id="active-name" class="v">-</span></span>
+      <span class="stat"><span class="k">Mics</span><span id="gate-state" class="v chip">-</span></span>
+      <span class="stat"><span class="k">Phones</span><span id="phone-count" class="v">0</span></span>
+      <span id="engine-state" class="pill">Not started</span>
+    </div>
+  </header>
+
+  <div id="http-warning" class="banner" hidden>
+    HTTP test mode: bound to 127.0.0.1, phones cannot join. Use HTTPS with a local certificate for real phones.
+  </div>
+
+  <main class="hub-grid">
+    <section class="card join">
+      <h2>Join</h2>
+      <div id="qr" class="qr" aria-label="QR code with the join link"></div>
+      <p class="small">Scan with each phone's camera, open the link, allow the microphone.</p>
+      <code id="join-url" class="join-url"></code>
+    </section>
+
+    <section class="card controls">
+      <h2>Audio</h2>
+      <div id="start-box">
+        <p class="small">Starting asks for microphone permission once so the browser can list audio devices by name. Nothing is recorded.</p>
+        <button id="start" class="primary big" type="button">Start hub</button>
+        <p id="start-error" class="error" hidden></p>
+      </div>
+      <div id="control-box" hidden>
+        <label class="field">
+          <span>Output (what the meeting app uses as its microphone)</span>
+          <select id="output-device"></select>
+        </label>
+        <p id="sink-note" class="small muted"></p>
+        <label class="field">
+          <span>Far-end audio (for half-duplex gating and the phone speaker)</span>
+          <select id="far-source"></select>
+        </label>
+        <fieldset class="seg">
+          <legend>Mode</legend>
+          <label><input type="radio" name="duplex" value="half" checked> Half-duplex</label>
+          <label><input type="radio" name="duplex" value="headphones"> Headphones (no gating)</label>
+        </fieldset>
+        <fieldset class="seg" id="override-box">
+          <legend>Mic gate</legend>
+          <label><input type="radio" name="gate" value="auto" checked> Auto</label>
+          <label><input type="radio" name="gate" value="open"> Force open</label>
+          <label><input type="radio" name="gate" value="gated"> Force gated</label>
+        </fieldset>
+        <label class="field">
+          <span>Playback endpoint (one only)</span>
+          <select id="speaker-target"></select>
+        </label>
+        <div class="meters">
+          <div class="meter-row"><span>Output</span><div class="meter"><div id="out-meter" class="meter-fill"></div></div></div>
+          <div class="meter-row"><span>Far end</span><div class="meter"><div id="far-meter" class="meter-fill far"></div></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card phones-card">
+      <h2>Phones</h2>
+      <p id="no-phones" class="small muted">No phones connected yet.</p>
+      <ul id="phones" class="phones"></ul>
+    </section>
+  </main>
+
+  <footer class="hub-foot small muted">
+    Local network only. Nothing is recorded. No analytics.
+  </footer>
+
+  <template id="phone-tpl">
+    <li class="phone-card">
+      <div class="row">
+        <span class="name"></span>
+        <span class="badges"><span class="badge active-badge">ACTIVE</span><span class="badge spk-badge">SPEAKER</span></span>
+      </div>
+      <div class="row small">
+        <span class="conn chip"></span>
+        <span class="mute-state chip"></span>
+        <span class="speech chip">speech</span>
+        <span class="warning-chip chip bad"></span>
+      </div>
+      <div class="meter level"><div class="meter-fill"></div><div class="floor-mark"></div></div>
+      <div class="row small muted"><span class="db"></span><button class="link remove" type="button">Remove</button></div>
+    </li>
+  </template>
+
+  <script type="module" src="/js/hub.js"></script>
+</body>
+</html>

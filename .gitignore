@@ -1,0 +1,24 @@
+# dependencies
+node_modules/
+
+# TLS material: never commit certificates or keys
+certs/*
+!certs/.gitkeep
+*.pem
+*.key
+*.crt
+*.p12
+
+# simulator output, recordings and captured audio
+sim/.out/
+recordings/
+*.wav
+*.webm
+test-results/
+playwright-report/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+*.log

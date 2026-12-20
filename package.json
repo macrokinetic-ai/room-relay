@@ -1,0 +1,31 @@
+{
+  "name": "room-relay",
+  "version": "0.1.0",
+  "description": "Turn spare phones into a networked meeting-room microphone system: one active mic at a time, routed to your meeting app.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/macrokinetic-ai/room-relay.git"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "certs": "node scripts/make-certs.js",
+    "test": "node --test \"test/*.test.js\"",
+    "sim": "node sim/run-sim.js",
+    "demo": "node sim/run-sim.js --demo",
+    "audio": "node sim/make-audio.js"
+  },
+  "dependencies": {
+    "express": "5.2.1",
+    "qrcode-generator": "2.0.4",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

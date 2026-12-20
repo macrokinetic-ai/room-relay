@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: MIT
+// HTTP(S) server: serves the pages, the session (token + QR join link) and
+// WebRTC signalling over WebSocket. No media passes through the server.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import path from 'node:path';
+import express from 'express';
+import { WebSocketServer } from 'ws';
+import qrcode from 'qrcode-generator';
+import { ROOT, lanAddress } from './config.js';
+
+const MAX_MESSAGE_BYTES = 64 * 1024;
+const PING_INTERVAL_MS = 10_000;
+
+export class CertError extends Error {}
+
+export function isLoopback(address) {
+  if (!address) return false;
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
+export function newToken() {
+  return crypto.randomBytes(18).toString('base64url');
+}
+
+export function tokensEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function loadTls(config) {
+  const missing = [config.certFile, config.keyFile].filter((f) => !fs.existsSync(f));
+  if (missing.length) {
+    throw new CertError(
+      [
+        `TLS certificate not found: ${missing.join(', ')}`,
+        '',
+        'Phones only allow microphone access over HTTPS. Create a local certificate with mkcert:',
+        '  npm run certs            (runs mkcert for localhost and this machine\'s LAN address)',
+        'or set CERT_FILE / KEY_FILE to existing files. See docs/macos-setup.md.',
+        '',
+        'For automated tests on this machine only, start with plain HTTP on 127.0.0.1:',
+        '  npm start -- --http',
+      ].join('\n'),
+    );
+  }
+  return { cert: fs.readFileSync(config.certFile), key: fs.readFileSync(config.keyFile) };
+}
+
+function securityHeaders(req, res, next) {
+  // 'self' covers same-origin WebSockets in current browsers; the explicit
+  // ws(s):// entry helps older mobile browsers that do not apply it to ws.
+  const host = /^[A-Za-z0-9.\-]+(:\d+)?$|^\[[0-9A-Fa-f:.]+\](:\d+)?$/.test(req.headers.host ?? '') ? req.headers.host : null;
+  const ws = host ? ` wss://${host} ws://${host}` : '';
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+      `connect-src 'self'${ws}; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+  );
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'microphone=(self), display-capture=(self), camera=(), geolocation=()');
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+}
+
+function sanitizeName(name) {
+  if (typeof name !== 'string') return 'Phone';
+  const clean = name.replace(/[\u0000-\u001f<>&"'`]/g, '').trim().slice(0, 40);
+  return clean || 'Phone';
+}
+
+/**
+ * Create the room-relay server. Returns { server, session, listen(), close() }.
+ */
+export function createRoomRelayServer(config) {
+  const tls = config.http ? null : loadTls(config);
+  const session = { token: newToken(), startedAt: Date.now() };
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
+
+  const pub = path.join(ROOT, 'public');
+  const localOnly = (req, res, next) => {
+    if (isLoopback(req.socket.remoteAddress)) return next();
+    res.status(403).type('text').send('The hub page is only available on the machine running the server.');
+  };
+
+  app.get('/', (req, res) => res.redirect(isLoopback(req.socket.remoteAddress) ? '/hub' : '/phone'));
+  app.get('/hub', localOnly, (_req, res) => res.sendFile(path.join(pub, 'hub.html')));
+  app.get('/phone', (_req, res) => res.sendFile(path.join(pub, 'phone.html')));
+  app.get('/healthz', (_req, res) => res.type('text').send('ok'));
+  app.get('/api/session', localOnly, (req, res) => {
+    const joinUrl = joinLink(req);
+    const qr = qrcode(0, 'M');
+    qr.addData(joinUrl);
+    qr.make();
+    res.json({
+      token: session.token,
+      joinUrl,
+      qrSvg: qr.createSvgTag({ cellSize: 6, margin: 4, scalable: true }),
+      http: !!config.http,
+      phones: signalling.phoneList(),
+    });
+  });
+  // pages are only served through the routes above (the hub is local-only)
+  app.use((req, res, next) => (req.path.endsWith('.html') ? res.status(404).type('text').send('Not found') : next()));
+  app.use('/lib', express.static(path.join(ROOT, 'lib'), { index: false }));
+  app.use(express.static(pub, { index: false, extensions: [] }));
+  app.use((_req, res) => res.status(404).type('text').send('Not found'));
+
+  const server = tls ? https.createServer(tls, app) : http.createServer(app);
+
+  function joinLink(req) {
+    const scheme = config.http ? 'http' : 'https';
+    const port = server.address()?.port ?? config.port;
+    let host = config.publicHost;
+    if (!host) host = config.http ? '127.0.0.1' : (lanAddress() ?? req.hostname ?? 'localhost');
+    const hostPart = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+    return `${scheme}://${hostPart}:${port}/phone?t=${encodeURIComponent(session.token)}`;
+  }
+
+  const signalling = createSignalling(server, session, config);
+
+  return {
+    server,
+    session,
+    listen() {
+      return new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(config.port, config.host, () => {
+          server.off('error', reject);
+          resolve(server.address());
+        });
+      });
+    },
+    close() {
+      signalling.close();
+      return new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+function createSignalling(server, session, config) {
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MESSAGE_BYTES });
+  let hub = null; // ws
+  const phones = new Map(); // id -> { ws, name, muted, warning }
+
+  const send = (ws, msg) => {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
+  };
+
+  const phoneList = () =>
+    [...phones.entries()].map(([id, p]) => ({ id, name: p.name, muted: p.muted, warning: p.warning }));
+
+  const pinger = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (ws.isAlive === false) {
+        ws.terminate();
+        continue;
+      }
+      ws.isAlive = false;
+      ws.ping();
+    }
+  }, PING_INTERVAL_MS);
+  pinger.unref();
+
+  wss.on('connection', (ws, req) => {
+    ws.isAlive = true;
+    ws.on('pong', () => (ws.isAlive = true));
+    const origin = req.headers.origin;
+    if (origin) {
+      // reject cross-site WebSocket connections
+      let ok = false;
+      try {
+        ok = new URL(origin).host === req.headers.host;
+      } catch {
+        ok = false;
+      }
+      if (!ok) return ws.close(4003, 'origin not allowed');
+    }
+    const local = isLoopback(req.socket.remoteAddress);
+    let role = null;
+    let id = null;
+
+    const helloTimer = setTimeout(() => ws.close(4001, 'hello timeout'), 5000);
+
+    ws.on('message', (data) => {
+      let msg;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return ws.close(4002, 'bad json');
+      }
+      if (!msg || typeof msg.type !== 'string') return;
+
+      if (role === null) {
+        if (msg.type !== 'hello') return ws.close(4002, 'hello first');
+        clearTimeout(helloTimer);
+        if (!tokensEqual(msg.token, session.token)) return ws.close(4001, 'bad token');
+        if (msg.role === 'hub') {
+          if (!local) return ws.close(4003, 'hub must run on the server machine');
+          if (hub) {
+            send(hub, { type: 'replaced' });
+            hub.close(4000, 'replaced by a new hub');
+          }
+          hub = ws;
+          role = 'hub';
+          send(ws, { type: 'welcome', role, phones: phoneList() });
+          for (const p of phones.values()) send(p.ws, { type: 'hub-ready' });
+          return;
+        }
+        if (msg.role === 'phone') {
+          if (phones.size >= config.maxPhones) return ws.close(4009, 'too many phones');
+          role = 'phone';
+          id = crypto.randomBytes(6).toString('hex');
+          const p = { ws, name: sanitizeName(msg.name), muted: false, warning: null };
+          phones.set(id, p);
+          send(ws, { type: 'welcome', role, id, hub: !!hub });
+          send(hub, { type: 'phone-joined', id, name: p.name });
+          if (hub) send(ws, { type: 'hub-ready' });
+          return;
+        }
+        return ws.close(4002, 'unknown role');
+      }
+
+      if (role === 'phone') {
+        const p = phones.get(id);
+        if (!p) return;
+        switch (msg.type) {
+          case 'offer':
+            if (typeof msg.sdp === 'string' && msg.sdp.length < 20000) send(hub, { type: 'offer', from: id, sdp: msg.sdp });
+            break;
+          case 'ice':
+            if (msg.candidate && typeof msg.candidate === 'object') send(hub, { type: 'ice', from: id, candidate: msg.candidate });
+            break;
+          case 'state':
+            if (msg.name !== undefined) p.name = sanitizeName(msg.name);
+            p.muted = !!msg.muted;
+            p.warning = typeof msg.warning === 'string' ? msg.warning.slice(0, 40) : null;
+            send(hub, { type: 'state', from: id, name: p.name, muted: p.muted, warning: p.warning });
+            break;
+          default:
+            break;
+        }
+        return;
+      }
+
+      if (role === 'hub') {
+        const target = phones.get(msg.to);
+        if (!target) return;
+        switch (msg.type) {
+          case 'answer':
+            if (typeof msg.sdp === 'string' && msg.sdp.length < 20000) send(target.ws, { type: 'answer', sdp: msg.sdp });
+            break;
+          case 'ice':
+            if (msg.candidate && typeof msg.candidate === 'object') send(target.ws, { type: 'ice', candidate: msg.candidate });
+            break;
+          case 'speaker':
+          case 'active':
+            send(target.ws, { type: msg.type, on: !!msg.on });
+            break;
+          case 'kick':
+            send(target.ws, { type: 'kicked' });
+            target.ws.close(4004, 'removed by hub');
+            break;
+          default:
+            break;
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      clearTimeout(helloTimer);
+      if (role === 'hub' && hub === ws) {
+        hub = null;
+        for (const p of phones.values()) send(p.ws, { type: 'hub-gone' });
+      } else if (role === 'phone' && id && phones.get(id)?.ws === ws) {
+        phones.delete(id);
+        send(hub, { type: 'phone-left', id });
+      }
+    });
+    ws.on('error', () => {});
+  });
+
+  return {
+    phoneList,
+    close() {
+      clearInterval(pinger);
+      for (const ws of wss.clients) ws.terminate();
+      wss.close();
+    },
+  };
+}
