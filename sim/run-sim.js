@@ -20,7 +20,8 @@ const OUT = path.join(ROOT, 'sim', '.out');
 const demo = process.argv.includes('--demo');
 const verbose = process.argv.includes('--verbose');
 const HARD_TIMEOUT_MS = 150_000;
-const MAX_SKEW_MS = 1500;
+const MAX_SKEW_MS = 400;
+const START_ATTEMPTS = 4;
 // Full Chromium in new headless mode (installed by `npx playwright install chromium`).
 // It behaves like desktop Chrome; the minimal headless shell does not run
 // requestAnimationFrame / device enumeration reliably for this workload.
@@ -104,32 +105,54 @@ async function main() {
     }),
   );
 
-  // Warm up each browser's capture stack once (the first getUserMedia() is
-  // slow on hosted runners), so the real starts below happen close together.
-  await Promise.all(
-    phones.map((p) => p.page.evaluate(() => navigator.mediaDevices.getUserMedia({ audio: true }).then((st) => st.getTracks().forEach((t) => t.stop())))),
-  );
-  // consent tap on every phone at (almost) the same moment
-  await Promise.all(phones.map((p) => p.page.click('#start')));
-  // The click returns before the async getUserMedia() resolves; wait for every
-  // phone to report its capture start (slow on hosted CI runners).
-  await Promise.all(
-    phones.map((p) =>
-      p.page.waitForFunction(() => window.__phone && window.__phone.captureStartMs, null, { polling: 100, timeout: 30000 }).catch(async () => {
-        throw new Error(`${p.name} never started capturing: ${JSON.stringify(await phoneDiag(p))}`);
-      }),
-    ),
-  );
-  const starts = await Promise.all(phones.map((p) => p.page.evaluate(() => window.__phone.captureStartMs)));
+  // The phones' synthetic files only describe one consistent room if they
+  // start playing at (nearly) the same moment, so: warm up each browser's
+  // capture stack (the first getUserMedia() is slow on hosted runners), fire
+  // the consent taps from inside every page at one shared wall-clock instant
+  // (no per-page CDP round trip), and retry if the starts still spread out.
+  let starts;
+  let skew;
+  for (let attempt = 1; ; attempt++) {
+    if (attempt > 1) {
+      await Promise.all(
+        phones.map(async (p) => {
+          await p.page.reload();
+          await p.page.fill('#name', p.name);
+        }),
+      );
+    }
+    await Promise.all(
+      phones.map((p) => p.page.evaluate(() => navigator.mediaDevices.getUserMedia({ audio: true }).then((st) => st.getTracks().forEach((t) => t.stop())))),
+    );
+    const tapAt = Date.now() + 1500;
+    await Promise.all(
+      phones.map((p) =>
+        p.page.evaluate((t) => {
+          setTimeout(() => document.getElementById('start').click(), Math.max(0, t - Date.now()));
+        }, tapAt),
+      ),
+    );
+    // getUserMedia() resolves asynchronously; wait for every phone's capture start
+    await Promise.all(
+      phones.map((p) =>
+        p.page.waitForFunction(() => window.__phone && window.__phone.captureStartMs, null, { polling: 100, timeout: 30000 }).catch(async () => {
+          throw new Error(`${p.name} never started capturing: ${JSON.stringify(await phoneDiag(p))}`);
+        }),
+      ),
+    );
+    starts = await Promise.all(phones.map((p) => p.page.evaluate(() => window.__phone.captureStartMs)));
+    skew = Math.max(...starts) - Math.min(...starts);
+    log(`${phones.length} phones capturing, start skew ${skew} ms (attempt ${attempt})`);
+    if (skew <= MAX_SKEW_MS) break;
+    if (attempt >= START_ATTEMPTS) {
+      throw new Error(`phones started capturing ${skew} ms apart after ${attempt} attempts (max ${MAX_SKEW_MS} ms): the simulated room would not be consistent`);
+    }
+    log('start skew too large for a consistent simulated room; restarting the phones');
+  }
   phones.forEach((p, i) => (p.captureStartMs = starts[i]));
   // Timeline clock = the LAST phone to start: every phone's file is then at
   // most `skew` ahead of it, and the checks shrink their windows by that.
   const ref = Math.max(...starts);
-  const skew = ref - Math.min(...starts);
-  log(`${phones.length} phones capturing, start skew ${skew} ms`);
-  if (!(skew <= MAX_SKEW_MS)) {
-    throw new Error(`phones started capturing ${skew} ms apart (max ${MAX_SKEW_MS} ms): the simulated room would not be consistent`);
-  }
   const fileTime = () => (Date.now() - ref) / 1000;
 
   await hub.waitForFunction((n) => window.__rr.phones().filter((p) => p.conn === 'connected').length === n, phones.length, { polling: 200,
