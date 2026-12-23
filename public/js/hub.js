@@ -4,6 +4,7 @@
 // shows the dashboard.
 import { mungeOpus } from '/lib/sdp.js';
 import { SignalClient, preferOpus } from '/js/signal.js';
+import { TestRecording } from '/js/recording.js';
 
 const SLOTS = 16;
 const params = new URLSearchParams(location.search);
@@ -28,6 +29,9 @@ const hub = {
   testTone: null,
   tapChunks: null,
   started: false,
+  mix: null, // final output, after noise suppression
+  recording: null,
+  recorderNode: null,
 };
 
 // ---------- session / QR ----------
@@ -61,12 +65,12 @@ async function startHub() {
     });
     hub.node = node;
     node.port.onmessage = (ev) => onWorklet(ev.data);
-    node.connect(hub.ctx.destination);
+    await buildOutput(node);
 
     hub.outAnalyser = hub.ctx.createAnalyser();
     hub.outAnalyser.fftSize = 8192;
     hub.outAnalyser.smoothingTimeConstant = 0;
-    node.connect(hub.outAnalyser);
+    hub.mix.connect(hub.outAnalyser);
 
     hub.farBus = hub.ctx.createGain();
     hub.farBus.channelCount = 1;
@@ -109,6 +113,132 @@ async function startHub() {
   });
   hub.signal.connect();
   renderLoop();
+}
+
+/** selected mic -> noise suppression (or straight through) -> output. */
+async function buildOutput(node) {
+  const ctx = hub.ctx;
+  hub.mix = ctx.createGain();
+  hub.mix.connect(ctx.destination);
+  hub.dry = ctx.createGain();
+  hub.wet = ctx.createGain();
+  hub.wet.gain.value = 0;
+  node.connect(hub.dry).connect(hub.mix);
+  hub.wet.connect(hub.mix);
+  const box = $('noise');
+  if (testMode && params.get('ns') !== '1') box.checked = false; // the simulator's identification tones are "noise"
+  try {
+    const [bin] = await Promise.all([
+      fetch('/vendor/rnnoise/rnnoise.wasm').then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`)))),
+      ctx.audioWorklet.addModule('/vendor/rnnoise/worklet.js'),
+    ]);
+    const ns = new AudioWorkletNode(ctx, '@sapphi-red/web-noise-suppressor/rnnoise', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      channelCount: 1,
+      channelCountMode: 'explicit',
+      processorOptions: { maxChannels: 1, wasmBinary: bin },
+    });
+    // never let a broken engine silence the meeting
+    ns.onprocessorerror = () => noiseUnavailable('it stopped working');
+    node.connect(ns).connect(hub.wet);
+    setNoise(box.checked);
+  } catch (err) {
+    noiseUnavailable(err.message);
+  }
+}
+
+function setNoise(on) {
+  const t = hub.ctx.currentTime;
+  hub.wet.gain.setTargetAtTime(on ? 1 : 0, t, 0.01);
+  hub.dry.gain.setTargetAtTime(on ? 0 : 1, t, 0.01);
+}
+
+function noiseUnavailable(why) {
+  setNoise(false);
+  $('noise').checked = false;
+  $('noise').disabled = true;
+  $('noise-note').textContent = `Noise suppression is not available (${why}). The sound goes through unprocessed.`;
+}
+
+// ---------- test recording ----------
+async function toggleRecording() {
+  $('rec').disabled = true;
+  try {
+    if (hub.recording) await stopRecording();
+    else await startRecording();
+  } catch (err) {
+    $('rec-note').textContent = `Test recording failed: ${err.message}`;
+  }
+  $('rec').disabled = false;
+}
+
+async function startRecording() {
+  if (!hub.recorderNode) {
+    await hub.ctx.audioWorklet.addModule('/js/recorder-worklet.js');
+    // inputs: phone slots, then selected mic, final output, far end
+    hub.recorderNode = new AudioWorkletNode(hub.ctx, 'room-relay-recorder', {
+      numberOfInputs: SLOTS + 3,
+      numberOfOutputs: 1,
+      channelCount: 1,
+      channelCountMode: 'explicit',
+    });
+    hub.recorderNode.connect(hub.ctx.destination); // silent; keeps it running
+    hub.node.connect(hub.recorderNode, 0, SLOTS);
+    hub.mix.connect(hub.recorderNode, 0, SLOTS + 1);
+    hub.farBus.connect(hub.recorderNode, 0, SLOTS + 2);
+    for (const p of hub.phones.values()) p.src?.connect(hub.recorderNode, 0, p.slot);
+    hub.recorderNode.port.onmessage = (ev) => onRecorded(ev.data);
+  }
+  hub.recording = new TestRecording(hub.ctx.sampleRate);
+  hub.recorderNode.port.postMessage({ on: true });
+  for (const p of hub.phones.values()) hub.signal.send({ type: 'recording', to: p.id, on: true });
+  $('rec').textContent = 'Stop and save';
+}
+
+function onRecorded({ start, frames, inputs }) {
+  const rec = hub.recording;
+  if (!rec) return;
+  for (const { input, pcm } of inputs) {
+    if (input < SLOTS) {
+      const p = hub.phones.get(hub.slots[input]);
+      if (p) rec.add(p.device || p.id, `phone ${p.name}`, start, pcm);
+    } else rec.add(`~${input}`, ['chosen mic', 'final sound', 'far end'][input - SLOTS], start, pcm);
+  }
+  const snap = hub.snapshot;
+  rec.addLevels(start, {
+    active: hub.phones.get(snap?.active)?.name ?? '',
+    gated: !!snap?.gated,
+    mics: (snap?.mics ?? []).map((m) => ({ ...m, name: hub.phones.get(m.id)?.name ?? m.id })),
+  });
+  rec.end = start + frames;
+  $('rec-note').textContent = `Recording ${rec.clock()} - every phone shows it. Stops by itself after 15 minutes.`;
+  if (rec.seconds >= 15 * 60) toggleRecording();
+}
+
+async function stopRecording() {
+  const rec = hub.recording;
+  hub.recorderNode.port.postMessage({ on: false });
+  hub.recording = null;
+  for (const p of hub.phones.values()) hub.signal.send({ type: 'recording', to: p.id, on: false });
+  $('rec').textContent = 'Start test recording';
+  const phones = [...hub.phones.values()].map((p) => ({ name: p.name, microphone: safeJson(p.info) }));
+  const { name, blob } = await rec.finish({ phones, noiseSuppression: $('noise').checked, browser: navigator.userAgent });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  $('rec-note').textContent = `Saved ${name} to your Downloads folder.`;
+}
+
+function safeJson(s) {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return null;
+  }
 }
 
 function onWorklet(m) {
@@ -257,6 +387,7 @@ function onSignal(msg) {
       p.name = msg.name;
       p.muted = !!msg.muted;
       p.warning = msg.warning || null;
+      p.info = msg.info || null;
       hub.node.port.postMessage({ type: 'mute', id: p.id, muted: p.muted });
       refreshSpeakerOptions();
       break;
@@ -311,6 +442,7 @@ function handleOffer(id, sdp) {
     hub.signal.send({ type: 'answer', to: id, sdp: mungeOpus(pc.localDescription.sdp) });
     // the phone silences its speaker whenever it reconnects: switch it on again
     if (p.pc === pc) hub.signal.send({ type: 'speaker', to: id, on: hub.speakerTarget === id && !!hub.far.track });
+    if (hub.recording) hub.signal.send({ type: 'recording', to: id, on: true });
   })();
   p.ready.catch(() => {
     if (p.pc === pc) releaseMedia(p);
@@ -334,6 +466,7 @@ function attachMedia(p, pc, stream) {
   p.slot = slot;
   p.src = hub.ctx.createMediaStreamSource(stream);
   p.src.connect(hub.node, 0, slot + 1);
+  if (hub.recorderNode) p.src.connect(hub.recorderNode, 0, slot);
   hub.node.port.postMessage({ type: 'add', id: p.id, slot });
   hub.node.port.postMessage({ type: 'mute', id: p.id, muted: p.muted });
 }
@@ -483,6 +616,8 @@ $('speaker-target').addEventListener('change', (e) => {
   refreshSpeakerOptions();
   applySpeaker();
 });
+$('noise').addEventListener('change', (e) => setNoise(e.target.checked));
+$('rec').addEventListener('click', toggleRecording);
 for (const r of document.querySelectorAll('input[name=duplex]')) {
   r.addEventListener('change', () => hub.node.port.postMessage({ type: 'duplex', duplex: r.value }));
 }

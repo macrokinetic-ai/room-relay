@@ -58,7 +58,7 @@ function securityHeaders(req, res, next) {
   const ws = host ? ` wss://${host} ws://${host}` : '';
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
       `connect-src 'self'${ws}; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
   );
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -115,6 +115,10 @@ export function createRoomRelayServer(config) {
   });
   // pages are only served through the routes above (the hub is local-only)
   app.use((req, res, next) => (req.path.endsWith('.html') ? res.status(404).type('text').send('Not found') : next()));
+  // noise suppression engine (RNNoise as WebAssembly), served locally
+  const rnnoise = path.join(ROOT, 'node_modules', '@sapphi-red', 'web-noise-suppressor', 'dist');
+  app.get('/vendor/rnnoise/worklet.js', (_req, res) => res.sendFile(path.join(rnnoise, 'rnnoise', 'workletProcessor.js')));
+  app.get('/vendor/rnnoise/rnnoise.wasm', (_req, res) => res.sendFile(path.join(rnnoise, 'rnnoise.wasm')));
   app.use('/lib', express.static(path.join(ROOT, 'lib'), { index: false }));
   app.use(express.static(pub, { index: false, extensions: [] }));
   app.use((_req, res) => res.status(404).type('text').send('Not found'));
@@ -257,7 +261,8 @@ function createSignalling(server, session, config) {
             if (msg.name !== undefined) p.name = sanitizeName(msg.name);
             p.muted = !!msg.muted;
             p.warning = typeof msg.warning === 'string' ? msg.warning.slice(0, 40) : null;
-            send(hub, { type: 'state', from: id, name: p.name, muted: p.muted, warning: p.warning });
+            p.info = typeof msg.info === 'string' ? msg.info.slice(0, 400) : null;
+            send(hub, { type: 'state', from: id, name: p.name, muted: p.muted, warning: p.warning, info: p.info });
             break;
           default:
             break;
@@ -276,6 +281,7 @@ function createSignalling(server, session, config) {
             if (msg.candidate && typeof msg.candidate === 'object') send(target.ws, { type: 'ice', candidate: msg.candidate });
             break;
           case 'speaker':
+          case 'recording':
           case 'active':
             send(target.ws, { type: msg.type, on: !!msg.on });
             break;

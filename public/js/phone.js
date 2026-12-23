@@ -53,6 +53,8 @@ const state = {
   active: false,
   stopped: false,
   speakerEl: null,
+  processing: false, // browser echo cancellation / noise suppression in use
+  processingTimer: null,
 };
 
 // ---------- consent ----------
@@ -123,9 +125,12 @@ async function start() {
 }
 
 async function acquire() {
-  const audio = rawAudio
-    ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }
-    : { echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1 };
+  // A phone that is only a microphone sends plain sound: the browser's voice
+  // processing changes levels, and the hub must compare phones fairly (it
+  // removes noise itself, once). The speaker phone needs it, because only the
+  // phone can cancel the sound it plays.
+  const processing = state.speaker && !rawAudio;
+  const audio = { echoCancellation: processing, noiseSuppression: processing, autoGainControl: false, channelCount: 1 };
   const stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
   const track = stream.getAudioTracks()[0];
   if (!track) throw new Error('no audio track');
@@ -133,6 +138,8 @@ async function acquire() {
   state.stream?.getTracks().forEach((t) => t.stop());
   state.stream = stream;
   state.track = track;
+  state.processing = processing;
+  clearWarning('mic-interrupted'); // some browsers mute the old track first
   track.enabled = !state.muted;
   track.addEventListener('ended', () => {
     if (state.track === track && !state.stopped) {
@@ -150,6 +157,16 @@ async function acquire() {
 
   const sender = state.pc?.getSenders()[0];
   if (sender) await sender.replaceTrack(track);
+  sendState();
+}
+
+/** Switch voice processing once the speaker role has settled (it flips briefly on every reconnect). */
+function updateProcessing() {
+  clearTimeout(state.processingTimer);
+  state.processingTimer = setTimeout(() => {
+    if (state.stopped || !state.stream || rawAudio || state.processing === state.speaker) return;
+    acquire().catch(() => addWarning('mic-ended'));
+  }, 1500);
 }
 
 async function reacquire(fromUser) {
@@ -190,6 +207,9 @@ function onSignal(msg) {
       break;
     case 'speaker':
       setSpeaker(msg.on);
+      break;
+    case 'recording':
+      $('recording').hidden = !msg.on;
       break;
     case 'active':
       state.active = !!msg.on;
@@ -271,6 +291,7 @@ function setSpeaker(on) {
     state.speakerEl.muted = !state.speaker;
     if (state.speaker) state.speakerEl.play().catch(() => {});
   }
+  updateProcessing();
   $('speaker-state').textContent = state.speaker ? 'On - playing the far end' : 'Off';
 }
 
@@ -280,7 +301,16 @@ function sendState() {
     name: $('phone-name').textContent,
     muted: state.muted,
     warning: topWarning(),
+    info: micInfo(),
   });
+}
+
+/** What the browser really gave us, for the test recording's notes. */
+function micInfo() {
+  const s = state.track?.getSettings?.() ?? {};
+  const pick = Object.fromEntries(['sampleRate', 'channelCount', 'echoCancellation', 'noiseSuppression', 'autoGainControl'].map((k) => [k, s[k] ?? null]));
+  const ios = /OS (\d+_\d+(?:_\d+)?) like Mac/.exec(navigator.userAgent)?.[1]?.replaceAll('_', '.') ?? null;
+  return JSON.stringify({ ios, ...pick });
 }
 
 function setMuted(m) {
@@ -375,7 +405,8 @@ document.addEventListener('visibilitychange', () => {
 // ---------- wake lock ----------
 async function requestWakeLock() {
   if (!('wakeLock' in navigator)) {
-    $('wake-state').textContent = 'Keep the screen on manually';
+    // iPhones before iOS 16.4
+    $('wake-state').textContent = 'Set Auto-Lock to Never in Settings';
     return;
   }
   if (document.visibilityState !== 'visible' || state.wakeLock) return;
@@ -478,6 +509,12 @@ if (testMode) {
       return { audible: !!el && !el.muted && !el.paused && level > 0.01, muted: el?.muted, paused: el?.paused, level };
     },
     /** Simulate a Wi-Fi drop: media only, or the signalling socket too. */
+    get processing() {
+      return state.processing;
+    },
+    get recordingShown() {
+      return !$('recording').hidden;
+    },
     dropPeer: () => schedulePeerRestart(),
     dropSocket: () => state.signal.ws.close(),
   };

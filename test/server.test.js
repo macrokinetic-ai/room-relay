@@ -61,6 +61,9 @@ test('pages are served with a strict CSP and no external origins', async () => {
   assert.equal((await fetch(`${base}/nope`)).status, 404);
   assert.equal((await fetch(`${base}/hub.html`)).status, 404, 'pages only via their routes');
   const csp = (await fetch(`${base}/phone`)).headers.get('content-security-policy');
+  const wasm = await fetch(`${base}/vendor/rnnoise/rnnoise.wasm`);
+  assert.equal(wasm.headers.get('content-type'), 'application/wasm');
+  assert.equal((await fetch(`${base}/vendor/rnnoise/worklet.js`)).status, 200);
   assert.match(csp, /connect-src 'self' wss:\/\/127\.0\.0\.1:\d+ ws:\/\/127\.0\.0\.1:\d+;/);
 });
 

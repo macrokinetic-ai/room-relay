@@ -47,6 +47,11 @@
           <span>Far-end audio (for half-duplex gating and the phone speaker)</span>
           <select id="far-source"></select>
         </label>
+        <label class="field check">
+          <input type="checkbox" id="noise" checked>
+          <span>Noise suppression (fans, air conditioning, hum)</span>
+        </label>
+        <p id="noise-note" class="small muted">It cannot remove other people talking. Put phones closer to the talkers for that.</p>
         <fieldset class="seg">
           <legend>Mode</legend>
           <label><input type="radio" name="duplex" value="half" checked> Half-duplex (mics muted while the far end talks)</label>
@@ -62,6 +67,11 @@
           <span>Playback endpoint (one only)</span>
           <select id="speaker-target"></select>
         </label>
+        <fieldset class="seg">
+          <legend>Test recording</legend>
+          <button id="rec" type="button">Start test recording</button>
+          <p id="rec-note" class="small muted">Saves every phone, the chosen mic and the final sound as separate files, on this computer only. Every phone shows that it is recording.</p>
+        </fieldset>
         <div class="meters">
           <div class="meter-row"><span>Output</span><div class="meter"><div id="out-meter" class="meter-fill"></div></div></div>
           <div class="meter-row"><span>Far end</span><div class="meter"><div id="far-meter" class="meter-fill far"></div></div></div>
@@ -77,7 +87,7 @@
   </main>
 
   <footer class="hub-foot small muted">
-    Local network only. Nothing is recorded. No analytics.
+    Local network only. Nothing is recorded unless you start a test recording. No analytics.
   </footer>
 
   <template id="phone-tpl">

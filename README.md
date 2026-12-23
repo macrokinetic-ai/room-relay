@@ -49,7 +49,10 @@ simulated phones, synthetic voice-like audio, the hub's real output).
 
 ## Quick start (macOS)
 
-You need Node.js 24, desktop Chrome, mkcert and a virtual audio device
+Shortcut: double-click `start.command`. It checks what is missing, makes the
+certificate, starts the server and opens the hub.
+
+By hand: you need Node.js 24, desktop Chrome, mkcert and a virtual audio device
 (BlackHole 2ch). Full walkthrough, including trusting the certificate on test
 phones: [docs/macos-setup.md](docs/macos-setup.md).
 
@@ -78,8 +81,14 @@ npm start
 ## What works
 
 * Any number of phones up to 16, joining by QR code, with explicit consent.
-* One active microphone at a time, chosen by level with hysteresis and hold;
+* One active microphone at a time, chosen by how clearly its speech stands above
+  its own background noise, with hysteresis and hold. Phones with different
+  microphone gain compare fairly;
   steady noise (fans, projectors) is learned as noise, not speech.
+* Noise suppression on the hub (RNNoise) for fans, air conditioning and hum. It
+  does not remove other people talking.
+* Test recordings: every phone, the chosen mic and the final sound as aligned
+  WAV files, plus the levels the selector saw. Off until you press the button.
 * Muting from the phone; the hub skips muted phones.
 * A phone dropping (crash, Wi-Fi, closed page) does not stop or glitch the
   output: the selector moves on to the next best phone.
@@ -119,7 +128,9 @@ npm start
   says what happens to the audio.
 * **Nothing is recorded** by default. Audio goes from the phones to the hub
   over the local network and on to the output device you chose; it is not
-  stored. (The simulator records the hub's output only in its test mode, on
+  stored. The hub has a **test recording** button: while it is on, every phone
+  shows a red "Recording" bar, and the files are saved only on the hub computer.
+  (The simulator records the hub's output only in its test mode, on
   your machine, to make the demo.)
 * No analytics, no accounts, no cookies, no external network requests: no
   CDN, no fonts, no STUN/TURN servers. The pages are served by the laptop with
@@ -188,6 +199,8 @@ affiliated with or endorsed by them.
 
 ## Licence and credits
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Noise suppression uses
+[@sapphi-red/web-noise-suppressor](https://github.com/sapphi-red/web-noise-suppressor)
+(MIT), which contains [RNNoise](https://github.com/xiph/rnnoise) (BSD).
 
 Benny Chan – MacroKinetic MediaTech Limited, London

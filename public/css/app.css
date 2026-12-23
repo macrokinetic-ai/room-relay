@@ -114,3 +114,9 @@ select, input { font: inherit; width: 100%; padding: 0.55rem 0.6rem; border-radi
 .floor-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
 .phone-card .meter { height: 14px; }
 .hub-foot { padding: 0 1.25rem 1.5rem; }
+
+/* ---------- test recording ---------- */
+.recording { margin-bottom: 0.6rem; background: var(--bad); color: #fff; border-radius: 10px; padding: 0.6rem 0.8rem; font-weight: 600; text-align: center; }
+.field.check { display: flex; align-items: center; gap: 0.5rem; }
+.field.check input { width: auto; }
+.field.check > span { margin: 0; font-size: 0.95rem; color: var(--text); }
