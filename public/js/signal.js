@@ -2,11 +2,12 @@
 // Small WebSocket signalling client with automatic reconnect.
 
 export class SignalClient extends EventTarget {
-  constructor({ role, token, name }) {
+  constructor({ role, token, name, device }) {
     super();
     this.role = role;
     this.token = token;
     this.name = name;
+    this.device = device; // stable id, so the hub recognises a phone that rejoins
     this.ws = null;
     this.retryMs = 1000;
     this.closed = false;
@@ -20,7 +21,7 @@ export class SignalClient extends EventTarget {
     const ws = new WebSocket(`${scheme}://${location.host}/ws`);
     this.ws = ws;
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'hello', role: this.role, token: this.token, name: this.name }));
+      ws.send(JSON.stringify({ type: 'hello', role: this.role, token: this.token, name: this.name, device: this.device }));
     };
     ws.onmessage = (ev) => {
       let msg;

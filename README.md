@@ -73,7 +73,7 @@ npm start
    on the hub, open the link and tap **Allow microphone and join**. Keep the
    page open, in front and unlocked.
 4. Optional: choose a **Far-end audio** source so the phones are muted while
-   the remote side talks (half-duplex), or **Headphones** mode for no gating.
+   the remote side talks (half-duplex), or **Never muted** mode for no gating.
 
 ## What works
 
@@ -86,9 +86,12 @@ npm start
 * Output to a chosen device (`setSinkId`), so the meeting app sees a single
   microphone.
 * Half-duplex gating from a far-end source (an input device or a browser tab),
-  with a manual override (auto / force open / force gated) and a headphones
-  mode without gating.
-* One playback endpoint: the laptop, or one chosen phone as the speaker.
+  with a manual override (auto / force open / force gated) and a *Never muted*
+  mode for headphones.
+* One playback endpoint: the laptop, or one chosen phone as the speaker. The
+  chosen phone gets the far end back by itself after a dropped connection or a
+  reloaded page.
+* One phone as both microphone and speaker: see [docs/iphone.md](docs/iphone.md).
 * Loud warnings and automatic reconnects on the phones.
 
 ## What does not work yet
@@ -131,6 +134,7 @@ npm start
 npm test                          # unit tests: selector, SDP munging, signalling server
 npx playwright install chromium   # once: the headless Chromium used by the simulator
 npm run sim                       # end-to-end simulator (about 45 s)
+npm run sim:speaker               # one phone as mic and speaker, with dropped connections
 ```
 
 `npm run sim` starts the server in HTTP mode on 127.0.0.1, opens a hub page and
@@ -161,7 +165,7 @@ It checks:
   open with **Force open**.
 
 It prints a PASS/FAIL summary and exits non-zero on failure. GitHub Actions
-runs `npm test` and `npm run sim` on Ubuntu and macOS with Node.js 24.
+runs `npm test`, `npm run sim` and `npm run sim:speaker` on Ubuntu and macOS with Node.js 24.
 
 `npm run demo` runs the same scenario without the identification tones and
 writes `docs/demo.mp4` and `docs/demo.gif` (needs ffmpeg).

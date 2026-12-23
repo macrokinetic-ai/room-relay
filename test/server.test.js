@@ -71,6 +71,38 @@ test('joining needs the session token', async () => {
   assert.equal(await code, 4001);
 });
 
+test('a phone that rejoins replaces its own stale connection', async () => {
+  const { token } = await (await fetch(`${base}/api/session`)).json();
+  const hub = await open();
+  hub.ws.send(JSON.stringify({ type: 'hello', role: 'hub', token }));
+  await waitFor(() => hub.msgs.find((m) => m.type === 'welcome'));
+  const hello = (device) => JSON.stringify({ type: 'hello', role: 'phone', token, name: 'iPhone', device });
+
+  const first = await open();
+  first.ws.send(hello('device-aaaa'));
+  const w1 = await waitFor(() => first.msgs.find((m) => m.type === 'welcome'));
+  const other = await open();
+  other.ws.send(hello('device-bbbb'));
+  const w2 = await waitFor(() => other.msgs.find((m) => m.type === 'welcome'));
+
+  const code = closeCode(first.ws);
+  const again = await open();
+  again.ws.send(hello('device-aaaa'));
+  const w3 = await waitFor(() => again.msgs.find((m) => m.type === 'welcome'));
+  assert.equal(await code, 4000);
+  await waitFor(() => hub.msgs.find((m) => m.type === 'phone-joined' && m.id === w3.id && m.device === 'device-aaaa'));
+  const order = hub.msgs.filter((m) => m.type === 'phone-left' || m.id === w3.id);
+  assert.deepEqual(order.map((m) => [m.type, m.id]), [['phone-left', w1.id], ['phone-joined', w3.id]]);
+  assert.notEqual(w2.id, w1.id, 'another phone with the same name is untouched');
+
+  const odd = await open();
+  odd.ws.send(hello('<bad id>'));
+  const w4 = await waitFor(() => odd.msgs.find((m) => m.type === 'welcome'));
+  const joined = await waitFor(() => hub.msgs.find((m) => m.type === 'phone-joined' && m.id === w4.id));
+  assert.equal(joined.device, null, 'malformed ids are ignored');
+  for (const c of [hub, other, again, odd]) c.ws.terminate();
+});
+
 test('signalling relays offer/answer/ice/state between a phone and the hub', async () => {
   const { token } = await (await fetch(`${base}/api/session`)).json();
   const hub = await open();

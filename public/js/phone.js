@@ -104,7 +104,7 @@ async function start() {
   requestWakeLock();
   meterLoop();
 
-  state.signal = new SignalClient({ role: 'phone', token, name });
+  state.signal = new SignalClient({ role: 'phone', token, name, device: deviceId() });
   state.signal.addEventListener('message', (ev) => onSignal(ev.detail));
   state.signal.addEventListener('down', () => {
     setConn('Reconnecting', 'bad');
@@ -114,6 +114,7 @@ async function start() {
   state.signal.addEventListener('fatal', (ev) => {
     closePeer();
     const why = ev.detail.code === 4001 ? 'The session code is no longer valid. Scan the QR code on the hub again.'
+      : ev.detail.code === 4000 ? 'This phone joined again in another page or tab.'
       : ev.detail.code === 4004 ? 'The hub removed this phone.'
       : `The hub refused the connection (${ev.detail.reason}).`;
     stop('Disconnected', why);
@@ -431,6 +432,17 @@ function stop(title, text) {
   $('ended-text').textContent = text;
 }
 
+/** Random id kept on this phone so the hub knows it again after a reload. */
+function deviceId() {
+  let id = safeGet('room-relay-device');
+  if (!id) {
+    // getRandomValues: randomUUID is missing on iOS before 15.4
+    id = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    safeSet('room-relay-device', id);
+  }
+  return id;
+}
+
 function safeGet(k) {
   try {
     return localStorage.getItem(k);
@@ -458,5 +470,15 @@ if (testMode) {
       return state.active;
     },
     warnings: () => [...state.warnings],
+    /** What the phone is really playing: element state + received audio level. */
+    async playback() {
+      const el = state.speakerEl;
+      let level = 0;
+      for (const r of (await state.pc?.getStats())?.values() ?? []) if (r.type === 'inbound-rtp' && r.kind === 'audio') level = r.audioLevel ?? 0;
+      return { audible: !!el && !el.muted && !el.paused && level > 0.01, muted: el?.muted, paused: el?.paused, level };
+    },
+    /** Simulate a Wi-Fi drop: media only, or the signalling socket too. */
+    dropPeer: () => schedulePeerRestart(),
+    dropSocket: () => state.signal.ws.close(),
   };
 }

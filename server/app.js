@@ -75,6 +75,11 @@ function sanitizeName(name) {
   return clean || 'Phone';
 }
 
+/** A phone's own random id: only used to recognise it when it rejoins. */
+export function sanitizeDevice(device) {
+  return typeof device === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(device) ? device : null;
+}
+
 /**
  * Create the room-relay server. Returns { server, session, listen(), close() }.
  */
@@ -156,7 +161,7 @@ function createSignalling(server, session, config) {
   };
 
   const phoneList = () =>
-    [...phones.entries()].map(([id, p]) => ({ id, name: p.name, muted: p.muted, warning: p.warning }));
+    [...phones.entries()].map(([id, p]) => ({ id, name: p.name, device: p.device, muted: p.muted, warning: p.warning }));
 
   const pinger = setInterval(() => {
     for (const ws of wss.clients) {
@@ -216,13 +221,22 @@ function createSignalling(server, session, config) {
           return;
         }
         if (msg.role === 'phone') {
+          const device = sanitizeDevice(msg.device);
+          // The same phone is back while its old socket still looks open
+          // (Wi-Fi drops are only noticed at the next ping): retire the old one.
+          for (const [oldId, old] of phones) {
+            if (!device || old.device !== device) continue;
+            phones.delete(oldId);
+            send(hub, { type: 'phone-left', id: oldId });
+            old.ws.close(4000, 'this phone joined again');
+          }
           if (phones.size >= config.maxPhones) return ws.close(4009, 'too many phones');
           role = 'phone';
           id = crypto.randomBytes(6).toString('hex');
-          const p = { ws, name: sanitizeName(msg.name), muted: false, warning: null };
+          const p = { ws, name: sanitizeName(msg.name), device, muted: false, warning: null };
           phones.set(id, p);
           send(ws, { type: 'welcome', role, id, hub: !!hub });
-          send(hub, { type: 'phone-joined', id, name: p.name });
+          send(hub, { type: 'phone-joined', id, name: p.name, device: p.device });
           if (hub) send(ws, { type: 'hub-ready' });
           return;
         }

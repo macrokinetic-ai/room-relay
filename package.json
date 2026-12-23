@@ -17,6 +17,7 @@
     "certs": "node scripts/make-certs.js",
     "test": "node --test \"test/*.test.js\"",
     "sim": "node sim/run-sim.js",
+    "sim:speaker": "node sim/run-speaker-sim.js",
     "demo": "node sim/run-sim.js --demo",
     "audio": "node sim/make-audio.js"
   },

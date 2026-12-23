@@ -25,7 +25,8 @@ const START_ATTEMPTS = 6;
 // Full Chromium in new headless mode (installed by `npx playwright install chromium`).
 // It behaves like desktop Chrome; the minimal headless shell does not run
 // requestAnimationFrame / device enumeration reliably for this workload.
-const CHANNEL = 'chromium';
+// Set RR_CHANNEL (for example to "chrome") to use an installed browser instead.
+const CHANNEL = process.env.RR_CHANNEL || 'chromium';
 // No real audio devices are needed (CI machines have none): fake output.
 const BASE_ARGS = [
   '--autoplay-policy=no-user-gesture-required',

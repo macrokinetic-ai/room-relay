@@ -121,7 +121,8 @@ the speaker. Pick one of these set-ups:
 1. In the meeting app, set the speaker to **BlackHole 16ch**.
 2. On the hub: **Far-end audio** = `Input: BlackHole 16ch`,
    **Playback endpoint** = the phone you want to play it. Only that phone plays
-   the far end; it should sit away from the other phones.
+   the far end; it should sit away from the other phones. If it is your only
+   phone, follow [iphone.md](iphone.md) instead.
 
 **C. Meeting in a browser tab.** Choose **Browser tab or window audio...** as
 the far-end source and share the meeting tab with *Share tab audio* ticked.
@@ -129,7 +130,7 @@ the far-end source and share the meeting tab with *Share tab audio* ticked.
 
 **D. Headphones.** If nobody in the room listens on a loudspeaker (for example
 one person on headphones while the room is only recorded), choose
-**Mode = Headphones**: no gating at all. This is the clean baseline.
+**Mode = Never muted**: no gating at all. This is the clean baseline.
 
 Limits: gating is half-duplex. While the far end talks the room is muted, so
 people in the room cannot interrupt. There is no acoustic echo cancellation

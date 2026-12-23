@@ -24,6 +24,7 @@ const hub = {
   activeId: null,
   far: { stream: null, src: null, track: null, kind: 'none' },
   speakerTarget: 'local',
+  speakerWanted: null, // { device, name } of the chosen speaker phone, kept while it is away
   testTone: null,
   tapChunks: null,
   started: false,
@@ -241,7 +242,7 @@ function onSignal(msg) {
       for (const p of msg.phones || []) ensurePhone(p.id, p.name, p);
       break;
     case 'phone-joined':
-      ensurePhone(msg.id, msg.name);
+      ensurePhone(msg.id, msg.name, { device: msg.device });
       break;
     case 'offer':
       handleOffer(msg.from, msg.sdp);
@@ -271,8 +272,10 @@ function onSignal(msg) {
 function ensurePhone(id, name, extra = {}) {
   let p = hub.phones.get(id);
   if (!p) {
-    p = { id, name: name || 'Phone', muted: !!extra.muted, warning: extra.warning || null, pc: null, ready: Promise.resolve(), slot: -1, src: null, el: null, conn: 'joining', transceiver: null, card: null };
+    p = { id, name: name || 'Phone', device: extra.device || null, muted: !!extra.muted, warning: extra.warning || null, pc: null, ready: Promise.resolve(), slot: -1, src: null, el: null, conn: 'joining', transceiver: null, card: null };
     hub.phones.set(id, p);
+    // the chosen speaker phone is back (new connection, same phone)
+    if (hub.speakerTarget === 'away' && p.device && p.device === hub.speakerWanted?.device) hub.speakerTarget = id;
     refreshSpeakerOptions();
   }
   return p;
@@ -306,6 +309,8 @@ function handleOffer(id, sdp) {
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     hub.signal.send({ type: 'answer', to: id, sdp: mungeOpus(pc.localDescription.sdp) });
+    // the phone silences its speaker whenever it reconnects: switch it on again
+    if (p.pc === pc) hub.signal.send({ type: 'speaker', to: id, on: hub.speakerTarget === id && !!hub.far.track });
   })();
   p.ready.catch(() => {
     if (p.pc === pc) releaseMedia(p);
@@ -365,18 +370,17 @@ function removePhone(id) {
   releaseMedia(p);
   p.card?.remove();
   hub.phones.delete(id);
-  if (hub.speakerTarget === id) hub.speakerTarget = 'local';
+  if (hub.speakerTarget === id) hub.speakerTarget = p.device ? 'away' : 'local';
   refreshSpeakerOptions();
 }
 
 // ---------- playback endpoint ----------
 function refreshSpeakerOptions() {
   const sel = $('speaker-target');
-  const prev = hub.speakerTarget;
   sel.replaceChildren(option('local', 'This computer (meeting app plays the far end)'));
   for (const p of hub.phones.values()) sel.append(option(p.id, `Phone: ${p.name}`));
-  sel.value = hub.phones.has(prev) || prev === 'local' ? prev : 'local';
-  hub.speakerTarget = sel.value;
+  if (hub.speakerTarget === 'away') sel.append(option('away', `Phone: ${hub.speakerWanted.name} (away - waiting for it to return)`));
+  sel.value = hub.speakerTarget;
 }
 
 function applySpeaker() {
@@ -426,7 +430,7 @@ function render(outDb, farDb) {
   if (snap) {
     let text = 'Open';
     let cls = 'ok';
-    if (snap.duplex === 'headphones') text = 'Open (headphones)';
+    if (snap.duplex === 'headphones') text = 'Open (never muted)';
     else if (snap.gateMode === 'open') text = 'Open (forced)';
     else if (snap.gateMode === 'gated') { text = 'Gated (forced)'; cls = 'bad'; }
     else if (snap.gated) { text = 'Gated - far end talking'; cls = 'warn'; }
@@ -474,6 +478,9 @@ $('output-device').addEventListener('change', (e) => setOutputDevice(e.target.va
 $('far-source').addEventListener('change', (e) => setFarSource(e.target.value));
 $('speaker-target').addEventListener('change', (e) => {
   hub.speakerTarget = e.target.value;
+  const p = hub.phones.get(hub.speakerTarget);
+  if (p) hub.speakerWanted = { device: p.device, name: p.name };
+  refreshSpeakerOptions();
   applySpeaker();
 });
 for (const r of document.querySelectorAll('input[name=duplex]')) {
