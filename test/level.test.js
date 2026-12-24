@@ -26,11 +26,21 @@ test('gain comes down quickly for loud speech and goes up slowly for soft speech
   const a = new AutoLevel();
   for (let i = 0; i < 50; i++) a.hear(-48);
   const before = a.gainDb;
-  for (let i = 0; i < 10; i++) a.hear(-30); // half a second of someone close
+  for (let i = 0; i < 10; i++) a.hear(-30); // about half a second of someone close
   assert.ok(before - a.gainDb > 12, `fell only ${before - a.gainDb}`);
   const mid = a.gainDb;
-  for (let i = 0; i < 10; i++) a.hear(-48);
-  assert.ok(a.gainDb - mid < 4, `rose ${a.gainDb - mid}`);
+  for (let i = 0; i < 16; i++) a.hear(-48); // a second of softer speech
+  assert.ok(a.gainDb - mid < 2, `rose ${a.gainDb - mid}`);
+  for (let i = 0; i < 16 * 30; i++) a.hear(-48); // half a minute of it
+  assert.ok(a.gainDb - mid > 12, `rose only ${a.gainDb - mid}`);
+});
+
+test('word endings and breaths close to the room noise do not move the volume', () => {
+  const a = new AutoLevel();
+  for (let i = 0; i < 50; i++) a.hear(-48, -73);
+  const g = a.gainDb;
+  for (let i = 0; i < 200; i++) a.hear(-62, -73);
+  assert.equal(a.gainDb, g);
 });
 
 test('the limiter leaves normal sound alone and never reaches full scale', () => {

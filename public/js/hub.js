@@ -189,7 +189,7 @@ function autoLevel(snap) {
   const key = p.device || p.id;
   let lv = hub.levels.get(key);
   if (!lv) hub.levels.set(key, (lv = new AutoLevel()));
-  if (m.speech && !snap.gated) lv.hear(m.smoothedDb);
+  if (m.speech && !snap.gated) lv.hear(m.smoothedDb, m.floorDb);
   const want = $('auto-level').checked ? lv.gainDb ?? hub.gainDb : 0;
   if (Math.abs(want - hub.gainDb) < 0.5) return;
   if (Math.abs(want - (hub.gainLogged ?? 0)) >= 3) {
