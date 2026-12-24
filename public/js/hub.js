@@ -863,7 +863,14 @@ document.addEventListener('click', () => {
   if (hub.started && hub.ctx.state !== 'running') hub.ctx.resume();
 });
 $('output-device').addEventListener('change', (e) => setOutputDevice(e.target.value));
-$('far-source').addEventListener('change', (e) => setFarSource(e.target.value));
+$('far-source').addEventListener('change', (e) => {
+  // the test voice is only there to try the phone speakers: play it on all of them
+  if (e.target.value === 'test-voice' && hub.speakerTarget === 'local') {
+    hub.speakerTarget = 'all';
+    refreshSpeakerOptions();
+  }
+  setFarSource(e.target.value);
+});
 $('speaker-target').addEventListener('change', (e) => {
   hub.speakerTarget = e.target.value;
   const p = hub.phones.get(hub.speakerTarget);
