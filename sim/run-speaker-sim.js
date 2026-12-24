@@ -143,6 +143,11 @@ async function main() {
     detail: `${lines.length} lines; missing: ${JSON.stringify(missing)}; errors: ${JSON.stringify(errors).slice(0, 600)}; code leaked: ${logText.includes(secret)}`,
   });
 
+  await inSettings(hub, () => hub.selectOption('#speaker-target', 'all'));
+  await sleep(2500);
+  const both = await Promise.all(Object.values(phones).map((p) => p.evaluate(() => window.__phone.playback())));
+  results.push({ name: 'with "All phones" every phone plays the far end', pass: both.every((x) => x.audible), detail: JSON.stringify(both) });
+
   await inSettings(hub, () => hub.selectOption('#speaker-target', 'local'));
   await sleep(1000);
   const off = await phones[SPEAKER].evaluate(() => window.__phone.playback());

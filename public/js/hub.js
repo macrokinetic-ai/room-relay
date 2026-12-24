@@ -534,13 +534,13 @@ function handleOffer(id, sdp) {
       tr.direction = 'sendrecv';
       preferOpus(tr);
       p.transceiver = tr;
-      if (hub.speakerTarget === id && hub.far.track) await tr.sender.replaceTrack(hub.far.track);
+      if (plays(p)) await tr.sender.replaceTrack(hub.far.track);
     }
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     hub.signal.send({ type: 'answer', to: id, sdp: mungeOpus(pc.localDescription.sdp) });
     // the phone silences its speaker whenever it reconnects: switch it on again
-    if (p.pc === pc) hub.signal.send({ type: 'speaker', to: id, on: hub.speakerTarget === id && !!hub.far.track });
+    if (p.pc === pc) hub.signal.send({ type: 'speaker', to: id, on: plays(p) });
     if (hub.recording) hub.signal.send({ type: 'recording', to: id, on: true });
     if (hub.pausedSent) hub.signal.send({ type: 'paused', to: id, on: true });
   })();
@@ -621,10 +621,16 @@ function forgetLost(device) {
 }
 
 // ---------- playback endpoint ----------
+/** Does this phone play the people online? ('all' = every phone that is connected) */
+function plays(p) {
+  return !!hub.far.track && (hub.speakerTarget === 'all' || hub.speakerTarget === p.id);
+}
+
 function refreshSpeakerOptions() {
   const sel = $('speaker-target');
   sel.replaceChildren(option('local', 'This computer (the meeting app plays it)'));
   for (const p of hub.phones.values()) sel.append(option(p.id, `Phone: ${p.name}`));
+  sel.append(option('all', 'All phones'));
   if (hub.speakerTarget === 'away') sel.append(option('away', `Phone: ${hub.speakerWanted.name} (not connected)`));
   sel.value = hub.speakerTarget;
 }
@@ -632,7 +638,7 @@ function refreshSpeakerOptions() {
 function applySpeaker() {
   log('speaker', { target: hub.phones.get(hub.speakerTarget)?.name ?? hub.speakerTarget, hasFarEnd: !!hub.far.track });
   for (const p of hub.phones.values()) {
-    const on = hub.speakerTarget === p.id && !!hub.far.track;
+    const on = plays(p);
     p.transceiver?.sender.replaceTrack(on ? hub.far.track : null).catch(() => {});
     hub.signal?.send({ type: 'speaker', to: p.id, on });
   }
@@ -679,7 +685,7 @@ function phoneState(p, snap) {
     return ['connecting', 'new', 'joining'].includes(p.conn) ? ['connecting', 'Connecting', ''] : ['lost', 'Lost', 'Waiting for it to come back.'];
   }
   if (PHONE_PROBLEMS[p.warning]) return ['stopped', 'Stopped', PHONE_PROBLEMS[p.warning]];
-  const speaker = hub.speakerTarget === p.id && hub.far.track ? 'Plays the meeting too.' : '';
+  const speaker = plays(p) ? 'Plays the meeting too.' : '';
   if (p.muted) return ['muted', 'Muted', speaker || 'Muted on the phone.'];
   if (snap?.gated) return ['paused', 'Paused', speaker];
   if (snap?.active === p.id) return ['live', 'Live', speaker ? 'Selected. Plays the meeting too.' : 'Selected microphone'];

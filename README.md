@@ -98,7 +98,7 @@ npm start
 * Half-duplex gating from a far-end source (an input device or a browser tab),
   with a manual override (automatic / keep on / keep paused) and a *Never pause*
   mode for headphones.
-* One playback endpoint: the laptop, or one chosen phone as the speaker. The
+* Playback on the laptop, on one chosen phone, or on all phones at once. The
   chosen phone gets the far end back by itself after a dropped connection or a
   reloaded page.
 * One phone as both microphone and speaker: see [docs/iphone.md](docs/iphone.md).
@@ -108,8 +108,9 @@ npm start
 
 * **No full-duplex echo cancellation.** While the far end talks, the room is
   muted; people in the room cannot interrupt (no double-talk).
-* **No multi-speaker playback.** Exactly one device plays the far end; several
-  phones playing in sync is not implemented.
+* **Several phones playing are not kept in step.** *All phones* sends the far
+  end to every phone, but each plays it with its own delay (tens of
+  milliseconds apart), which can sound like a short echo between them.
 * **Phones must stay in the foreground.** On iOS the page must stay in front
   with the screen unlocked; many Android phones also stop the microphone when
   the screen locks. The page asks for a screen wake lock and warns, but it
