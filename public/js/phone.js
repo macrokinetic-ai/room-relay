@@ -571,7 +571,7 @@ async function logStats() {
     for (const r of (await state.pc?.getStats())?.values() ?? []) {
       if (r.type === 'outbound-rtp') d.sent = { packets: r.packetsSent, bytes: r.bytesSent };
       else if (r.type === 'remote-inbound-rtp') d.heardByHub = { lost: r.packetsLost, jitter: r.jitter, roundTrip: r.roundTripTime };
-      else if (r.type === 'inbound-rtp') d.received = { packets: r.packetsReceived, lost: r.packetsLost, level: r.audioLevel };
+      else if (r.type === 'inbound-rtp') d.received = { packets: r.packetsReceived, lost: r.packetsLost, level: r.audioLevel, bufferDelay: r.jitterBufferDelay, bufferCount: r.jitterBufferEmittedCount, playout: r.estimatedPlayoutTimestamp };
       else if (r.type === 'candidate-pair' && r.nominated) d.path = { state: r.state, roundTrip: r.currentRoundTripTime };
     }
   } catch (err) {
