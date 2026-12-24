@@ -138,7 +138,11 @@ async function startHub() {
 async function buildOutput(node) {
   const ctx = hub.ctx;
   hub.mix = ctx.createGain();
-  hub.mix.connect(ctx.destination);
+  // Silent until an output is chosen: on the computer's own loudspeaker the
+  // phones would hear the room again and send it round in a loop (echo).
+  hub.out = ctx.createGain();
+  hub.out.gain.value = 0;
+  hub.mix.connect(hub.out).connect(ctx.destination);
   // automatic volume first: noise removal works badly on very quiet sound
   hub.level = ctx.createGain();
   node.connect(hub.level);
@@ -356,14 +360,15 @@ async function refreshDevices() {
   log('devices', { outputs: outs.map((d) => d.label), inputs: ins.map((d) => d.label) });
   const outSel = $('output-device');
   const prevOut = outSel.value;
-  outSel.replaceChildren(option('', "This computer's normal sound output"));
+  outSel.replaceChildren(option('', 'Nowhere yet (silent on this computer)'));
   outs.filter((d) => d.deviceId !== 'default').forEach((d, i) => outSel.append(option(d.deviceId, d.label || `Output ${i + 1}`)));
+  outSel.append(option('speakers', "This computer's own speakers (headphones only: echo)"));
   if ([...outSel.options].some((o) => o.value === prevOut)) outSel.value = prevOut;
   if (!('setSinkId' in AudioContext.prototype)) {
     outSel.disabled = true;
     $('sink-note').textContent = 'This browser cannot choose an output device. Use desktop Chrome, or set the system output.';
   } else {
-    $('sink-note').textContent = 'On a Mac choose BlackHole 2ch here, then choose BlackHole 2ch as the microphone in Teams or Meet.';
+    $('sink-note').textContent ||= 'On a Mac choose BlackHole 2ch here, then choose BlackHole 2ch as the microphone in Teams or Meet.';
   }
 
   const farSel = $('far-source');
@@ -384,9 +389,11 @@ function option(value, label) {
 
 async function setOutputDevice(id) {
   try {
-    await hub.ctx.setSinkId(id);
+    await hub.ctx.setSinkId(id === 'speakers' ? '' : id);
+    hub.out.gain.setTargetAtTime(id ? 1 : 0, hub.ctx.currentTime, 0.02);
     log('output', { device: $('output-device').selectedOptions[0]?.textContent });
-    $('sink-note').textContent = id ? 'Output device set.' : 'Using the system default output.';
+    $('sink-note').textContent = !id ? 'The room is not played anywhere. Test recordings still work.'
+      : id === 'speakers' ? 'The phones will hear this computer and echo, unless you wear headphones.' : 'Output device set.';
   } catch (err) {
     log('output-failed', { message: err.message });
     $('sink-note').textContent = `Could not use that device: ${err.message}`;
@@ -777,7 +784,7 @@ function render(outDb, farDb) {
 
   const out = $('output-device');
   const direct = !out.value;
-  setText($('out-note'), direct ? 'Not going to a meeting yet. Choose where to send it in Sound settings.' : `Going to ${out.selectedOptions[0].textContent}. Choose the same name as the microphone in Teams or Meet.`);
+  setText($('out-note'), direct ? 'Not going to a meeting yet. Choose where to send it in Sound settings.' : out.value === 'speakers' ? "Playing on this computer's own speakers." : `Going to ${out.selectedOptions[0].textContent}. Choose the same name as the microphone in Teams or Meet.`);
 }
 
 // ---------- controls ----------
