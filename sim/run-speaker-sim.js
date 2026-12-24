@@ -143,6 +143,28 @@ async function main() {
     detail: `${lines.length} lines; missing: ${JSON.stringify(missing)}; errors: ${JSON.stringify(errors).slice(0, 600)}; code leaked: ${logText.includes(secret)}`,
   });
 
+  // the computer mutes and unmutes a phone; the phone can undo it, and both screens agree
+  const card = hub.locator('#phones li', { hasText: OTHER });
+  const phoneMuted = () => phones[OTHER].evaluate(() => ({ state: document.getElementById('live').dataset.state, notes: document.getElementById('notes').textContent, button: document.getElementById('mute').textContent }));
+  await card.locator('.mute').click();
+  await hub.waitForFunction((n) => [...document.querySelectorAll('#phones li')].find((li) => li.textContent.includes(n))?.dataset.state === 'muted', OTHER, { polling: 100, timeout: 5000 }).catch(() => {});
+  const m1 = await phoneMuted();
+  const hubSays = await card.locator('.mute').textContent();
+  await card.locator('.mute').click();
+  await sleep(800);
+  const m2 = await phoneMuted();
+  await card.locator('.mute').click();
+  await sleep(800);
+  await phones[OTHER].click('#mute'); // unmuted on the phone itself
+  await sleep(800);
+  const m3 = await phoneMuted();
+  const hubState = await card.getAttribute('data-state');
+  results.push({
+    name: 'the computer can mute and unmute a phone, and the phone can undo it',
+    pass: m1.state === 'muted' && /from the computer/.test(m1.notes) && hubSays === 'Unmute' && m2.state !== 'muted' && m3.state !== 'muted' && hubState !== 'muted',
+    detail: JSON.stringify({ m1, hubSays, m2, m3, hubState }),
+  });
+
   await inSettings(hub, () => hub.selectOption('#speaker-target', 'all'));
   await sleep(2500);
   const both = await Promise.all(Object.values(phones).map((p) => p.evaluate(() => window.__phone.playback())));

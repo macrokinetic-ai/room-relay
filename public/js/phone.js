@@ -240,6 +240,10 @@ function onSignal(msg) {
     case 'speaker':
       setSpeaker(msg.on);
       break;
+    case 'mute': // the computer mutes or unmutes this phone; say so on the screen
+      state.hostNote = msg.on ? 'Muted from the computer.' : 'Unmuted from the computer.';
+      setMuted(!!msg.on, 'computer');
+      break;
     case 'recording':
       $('recording').hidden = !msg.on;
       break;
@@ -354,8 +358,8 @@ function micInfo() {
   return JSON.stringify({ ios, ...pick });
 }
 
-function setMuted(m) {
-  log('mute', { on: m });
+function setMuted(m, by = 'phone') {
+  log('mute', { on: m, by });
   state.muted = m;
   if (state.track) state.track.enabled = !m;
   render();
@@ -368,7 +372,10 @@ function onMainButton() {
     log('try-again-tapped');
     if (state.signal.connected) startPeer();
     else state.signal.retryNow();
-  } else setMuted(!state.muted);
+  } else {
+    state.hostNote = null;
+    setMuted(!state.muted);
+  }
 }
 
 // ---------- the one screen ----------
@@ -393,6 +400,7 @@ function render() {
 
   const notes = [];
   if ((w || name === 'connecting') && state.muted) notes.push('This microphone stays muted.');
+  if (state.hostNote) notes.push(state.hostNote);
   if (state.speaker) notes.push('This phone also plays the meeting.');
   if (state.wakeNote && !w) notes.push(state.wakeNote);
   setText('notes', notes.join(' '));

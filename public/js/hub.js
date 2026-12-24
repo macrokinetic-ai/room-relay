@@ -693,7 +693,7 @@ function phoneState(p, snap) {
   }
   if (PHONE_PROBLEMS[p.warning]) return ['stopped', 'Stopped', PHONE_PROBLEMS[p.warning]];
   const speaker = plays(p) ? 'Plays the meeting too.' : '';
-  if (p.muted) return ['muted', 'Muted', speaker || 'Muted on the phone.'];
+  if (p.muted) return ['muted', 'Muted', speaker || 'Unmute here or on the phone.'];
   if (snap?.gated) return ['paused', 'Paused', speaker];
   if (snap?.active === p.id) return ['live', 'Live', speaker ? 'Selected. Plays the meeting too.' : 'Selected microphone'];
   return ['ready', 'Ready', speaker];
@@ -721,10 +721,12 @@ function roomStatus(states, snap) {
   return { title: 'Listening for speech', text: other };
 }
 
-function makeCard(name, onRemove) {
+function makeCard(name, onRemove, onMute) {
   const card = $('phone-tpl').content.firstElementChild.cloneNode(true);
   card.querySelector('.name').textContent = name;
   card.querySelector('.remove').addEventListener('click', onRemove);
+  if (onMute) card.querySelector('.mute').addEventListener('click', onMute);
+  else card.querySelector('.mute').hidden = true;
   // cards stay in name order, so they never move while people talk
   const list = $('phones');
   const after = [...list.children].find((el) => el.querySelector('.name').textContent.localeCompare(name, undefined, { numeric: true }) > 0);
@@ -762,8 +764,13 @@ function render(outDb, farDb) {
     p.card ??= makeCard(p.name, () => {
       p.leaving = true;
       hub.signal.send({ type: 'kick', to: p.id });
+    }, () => {
+      // the phone does the muting and reports back, so both screens show the same
+      log('mute-phone', { phone: p.name, on: !p.muted });
+      hub.signal.send({ type: 'mute', to: p.id, on: !p.muted });
     });
     drawCard(p.card, p.name, s, heard ? dbToPct(m.smoothedDb) : 0);
+    setText(p.card.querySelector('.mute'), p.muted ? 'Unmute' : 'Mute');
     states.push({ id: p.id, name: p.name, state: s[0] });
     tech.push(`${p.name}: ${p.conn}, ${m ? `sound ${m.smoothedDb.toFixed(0)} dB, room noise ${m.floorDb.toFixed(0)} dB` : 'no sound yet'}`);
   }
