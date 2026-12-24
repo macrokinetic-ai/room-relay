@@ -23,3 +23,10 @@ playwright-report/
 .vscode/
 .idea/
 *.log
+
+# local scratch and macOS resource files
+.tmp/
+._*
+
+# a local recording used by the Test voice source
+public/test-voice.wav

@@ -10,9 +10,12 @@ along the whole table.
 Demo with sound: [docs/demo.mp4](docs/demo.mp4) (30 s, everything synthetic:
 simulated phones, synthetic voice-like audio, the hub's real output).
 
-> v0.1.0 is a working prototype. It has been tested end to end with simulated
-> phones (real WebRTC, headless browsers), not yet in a real boardroom. See
-> [what does not work yet](#what-does-not-work-yet).
+> A working prototype, looking for people to improve it. Tested end to end with
+> simulated phones, and in December 2026 in a real room with an iPhone 6s
+> (iOS 15) and an iPhone X as microphones and loudspeakers. Not yet tried in a
+> real Zoom, Teams or Meet call, on Windows, or on Android. See
+> [what does not work yet](#what-does-not-work-yet) and
+> [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## How it works
 
@@ -42,9 +45,10 @@ simulated phones, synthetic voice-like audio, the hub's real output).
   phone's name, connection, level, noise floor, speech, mute and which phone
   is live.
 * **Selector** (`lib/selector.js`): 20 ms blocks, an energy voice detector with
-  an adaptive noise floor per phone, switches only when another phone is at
-  least 4 dB louder for 150 ms, then holds for 400 ms, with a 10 ms
-  equal-power crossfade. Phones are never mixed together except during that
+  an adaptive noise floor per phone. Phones are ranked by how far their speech
+  stands above their own room noise; it switches only when another phone is
+  4 dB clearer for 150 ms, then holds for 400 ms, with a 10 ms equal-power
+  crossfade. Phones are never mixed together except during that
   crossfade. Details: [docs/architecture.md](docs/architecture.md).
 
 ## Quick start (macOS)
@@ -86,11 +90,16 @@ npm start
   its own background noise, with hysteresis and hold. Phones with different
   microphone gain compare fairly;
   steady noise (fans, projectors) is learned as noise, not speech.
+* Automatic volume: raw phone sound is very quiet, so the hub turns each phone
+  up to meeting level, with a soft limiter. Only clear speech moves the level.
 * Noise suppression on the hub (RNNoise) for fans, air conditioning and hum. It
   does not remove other people talking.
 * Test recordings: every phone, the chosen mic and the final sound as aligned
   WAV files, plus the levels the selector saw. Off until you press the button.
-* Muting from the phone; the hub skips muted phones.
+* Muting from the phone or from the hub, both ways; the hub skips muted phones.
+* The hub is silent on the computer until you choose an output, so its own
+  loudspeaker cannot feed the phones (echo).
+* A built-in *Test voice* to try the phone loudspeakers without a meeting.
 * A phone dropping (crash, Wi-Fi, closed page) does not stop or glitch the
   output: the selector moves on to the next best phone.
 * Output to a chosen device (`setSinkId`), so the meeting app sees a single
@@ -122,7 +131,11 @@ npm start
 * **No clock-drift compensation or latency tuning yet**, and no measured
   latency on real Wi-Fi.
 * Windows and Linux audio routing is not documented or tested yet.
-* Not tested on real phones in a real room yet (see the roadmap).
+* **Echo while phones play is unmeasured.** *Never pause* relies on each
+  phone's own echo cancellation; a phone also hears the other phones'
+  loudspeakers.
+* A real call through a virtual microphone has not been tried with this build.
+* Real-room testing so far: two iPhones, 2.5 to 3 m apart, one talker.
 
 ## Privacy
 
