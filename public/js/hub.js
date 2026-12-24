@@ -376,6 +376,7 @@ async function refreshDevices() {
   farSel.replaceChildren(option('none', 'Not used'));
   ins.filter((d) => d.deviceId !== 'default').forEach((d, i) => farSel.append(option(`dev:${d.deviceId}`, `Input: ${d.label || `Input ${i + 1}`}`)));
   farSel.append(option('tab', 'Browser tab or window audio...'));
+  farSel.append(option('test-voice', 'Test voice (to try the phone speakers)'));
   if (testMode) farSel.append(option('test-tone', 'Test tone (test mode)'));
   if ([...farSel.options].some((o) => o.value === prevFar)) farSel.value = prevFar;
 }
@@ -404,7 +405,8 @@ async function setFarSource(value) {
   log('far-end', { source: $('far-source').selectedOptions[0]?.textContent });
   // tear down previous source
   hub.far.src?.disconnect();
-  if (hub.far.kind !== 'test-tone') hub.far.stream?.getTracks().forEach((t) => t.stop());
+  if (hub.far.kind === 'live') hub.far.stream?.getTracks().forEach((t) => t.stop());
+  hub.testVoice?.stop();
   hub.far = { stream: null, src: null, track: null, kind: 'none' };
   try {
     let stream = null;
@@ -423,12 +425,14 @@ async function setFarSource(value) {
       if (!stream.getAudioTracks().length) throw new Error('no audio was shared - tick "share audio"');
     } else if (value === 'test-tone') {
       stream = testToneStream();
+    } else if (value === 'test-voice') {
+      stream = await testVoiceStream();
     }
     if (stream) {
       hub.far.stream = stream;
       hub.far.track = stream.getAudioTracks()[0] || null;
-      hub.far.kind = value === 'test-tone' ? 'test-tone' : 'live';
-      if (value !== 'test-tone') {
+      hub.far.kind = value.startsWith('test-') ? value : 'live';
+      if (hub.far.kind === 'live') {
         hub.far.src = hub.ctx.createMediaStreamSource(stream);
         hub.far.src.connect(hub.farBus);
       }
@@ -465,6 +469,50 @@ function testToneStream() {
     hub.testTone = { gain: g, stream: dest.stream };
   }
   return hub.testTone.stream;
+}
+
+/**
+ * Stands in for the people online, to try the phone speakers without a meeting:
+ * plays public/test-voice.wav round and round if that file is there
+ * (any recording of someone talking), otherwise beeps for 4 s in every 8 s.
+ */
+async function testVoiceStream() {
+  if (!hub.testVoice) {
+    const out = hub.ctx.createGain();
+    const dest = hub.ctx.createMediaStreamDestination();
+    out.connect(hub.farBus);
+    out.connect(dest);
+    hub.testVoice = { out, stream: dest.stream, buffer: null, src: null, timer: null, stop() {
+      this.src?.stop();
+      this.src = null;
+      clearInterval(this.timer);
+      const tone = hub.testTone?.gain;
+      if (tone && this.timer) tone.gain.setTargetAtTime(0, hub.ctx.currentTime, 0.005);
+      this.timer = null;
+    } };
+    try {
+      const res = await fetch('/test-voice.wav');
+      if (res.ok) hub.testVoice.buffer = await hub.ctx.decodeAudioData(await res.arrayBuffer());
+    } catch {
+      // no file, or not a sound file: beep instead
+    }
+    log('test-voice', { file: !!hub.testVoice.buffer, seconds: hub.testVoice.buffer?.duration ?? null });
+  }
+  const tv = hub.testVoice;
+  if (tv.buffer) {
+    tv.src = hub.ctx.createBufferSource();
+    tv.src.buffer = tv.buffer;
+    tv.src.loop = true;
+    tv.src.connect(tv.out);
+    tv.src.start();
+    return tv.stream;
+  }
+  const stream = testToneStream();
+  let on = false;
+  const flip = () => hub.testTone.gain.gain.setTargetAtTime((on = !on) ? 0.3 : 0, hub.ctx.currentTime, 0.005);
+  flip();
+  tv.timer = setInterval(flip, 4000);
+  return stream;
 }
 
 // ---------- signalling / phones ----------

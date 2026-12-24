@@ -170,6 +170,11 @@ async function main() {
   const both = await Promise.all(Object.values(phones).map((p) => p.evaluate(() => window.__phone.playback())));
   results.push({ name: 'with "All phones" every phone plays the far end', pass: both.every((x) => x.audible), detail: JSON.stringify(both) });
 
+  await inSettings(hub, () => hub.selectOption('#far-source', 'test-voice'));
+  await sleep(2500);
+  const tv = await Promise.all(Object.values(phones).map((p) => p.evaluate(() => window.__phone.playback())));
+  results.push({ name: 'the test voice plays on the phones without a meeting', pass: tv.every((x) => x.audible), detail: JSON.stringify(tv) });
+
   await inSettings(hub, () => hub.selectOption('#speaker-target', 'local'));
   await sleep(1000);
   const off = await phones[SPEAKER].evaluate(() => window.__phone.playback());
