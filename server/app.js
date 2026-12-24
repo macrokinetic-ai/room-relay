@@ -10,6 +10,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import qrcode from 'qrcode-generator';
 import { ROOT, lanAddress } from './config.js';
+import { createLog, readBatch } from './log.js';
 
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const PING_INTERVAL_MS = 10_000;
@@ -86,9 +87,18 @@ export function sanitizeDevice(device) {
 export function createRoomRelayServer(config) {
   const tls = config.http ? null : loadTls(config);
   const session = { token: newToken(), startedAt: Date.now() };
+  const log = createLog(config.logDir);
   const app = express();
   app.disable('x-powered-by');
   app.use(securityHeaders);
+  app.use((req, res, next) => {
+    // paths only: the query holds the session token
+    res.on('finish', () => {
+      if (req.path === '/api/log') return;
+      log.write('server', 'http', { from: req.socket.remoteAddress, method: req.method, path: req.path, status: res.statusCode, ua: req.path === '/phone' ? req.headers['user-agent'] : undefined });
+    });
+    next();
+  });
 
   const pub = path.join(ROOT, 'public');
   const localOnly = (req, res, next) => {
@@ -96,9 +106,46 @@ export function createRoomRelayServer(config) {
     res.status(403).type('text').send('The hub page is only available on the machine running the server.');
   };
 
+  const sameOrigin = (req, res, next) => {
+    let ok = false;
+    try {
+      ok = new URL(req.headers.origin).host === req.headers.host;
+    } catch {
+      // no or bad Origin
+    }
+    if (ok) return next();
+    res.status(403).end();
+  };
+
   app.get('/', (req, res) => res.redirect(isLoopback(req.socket.remoteAddress) ? '/hub' : '/phone'));
   app.get('/hub', localOnly, (_req, res) => res.sendFile(path.join(pub, 'hub.html')));
   app.get('/phone', (_req, res) => res.sendFile(path.join(pub, 'phone.html')));
+  app.post('/api/log', express.json({ limit: '512kb' }), (req, res) => {
+    const src = req.body?.src === 'hub' ? 'hub' : 'phone';
+    const allowed = src === 'hub' ? isLoopback(req.socket.remoteAddress) : tokensEqual(req.body?.t, session.token);
+    if (!allowed) return res.status(403).end();
+    for (const e of readBatch(req.body)) log.write(src, e.ev, e.data, e.at);
+    res.status(204).end();
+  });
+  // A test recording made on the hub page, saved next to the program.
+  app.post('/api/recording', localOnly, sameOrigin, (req, res) => {
+    const name = `room-relay-test-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.zip`;
+    fs.mkdirSync(config.recordingsDir, { recursive: true });
+    const file = path.join(config.recordingsDir, name);
+    const failed = (err) => {
+      log.write('server', 'recording-failed', { message: err.message });
+      fs.rm(file, { force: true }, () => {});
+      if (!res.headersSent) res.status(500).end();
+    };
+    const out = fs.createWriteStream(file, { flags: 'wx' });
+    req.on('aborted', () => out.destroy(new Error('upload stopped')));
+    out.on('error', failed);
+    out.on('finish', () => {
+      log.write('server', 'recording-saved', { file: name, bytes: out.bytesWritten });
+      res.json({ file });
+    });
+    req.pipe(out);
+  });
   app.get('/healthz', (_req, res) => res.type('text').send('ok'));
   app.get('/api/session', localOnly, (req, res) => {
     const joinUrl = joinLink(req);
@@ -125,6 +172,10 @@ export function createRoomRelayServer(config) {
 
   const server = tls ? https.createServer(tls, app) : http.createServer(app);
 
+  // A phone that does not trust the certificate never gets as far as a page:
+  // this is the only trace it leaves.
+  server.on('tlsClientError', (err, socket) => log.write('server', 'tls-refused', { from: socket.remoteAddress, code: err.code, message: err.message }));
+
   function joinLink(req) {
     const scheme = config.http ? 'http' : 'https';
     const port = server.address()?.port ?? config.port;
@@ -134,28 +185,32 @@ export function createRoomRelayServer(config) {
     return `${scheme}://${hostPart}:${port}/phone?t=${encodeURIComponent(session.token)}`;
   }
 
-  const signalling = createSignalling(server, session, config);
+  const signalling = createSignalling(server, session, config, log);
 
   return {
     server,
     session,
+    log,
     listen() {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(config.port, config.host, () => {
           server.off('error', reject);
+          log.write('server', 'started', { node: process.version, platform: `${process.platform} ${process.arch}`, port: server.address().port, http: !!config.http, lan: lanAddress() });
           resolve(server.address());
         });
       });
     },
     close() {
       signalling.close();
+      log.write('server', 'stopped');
+      log.close();
       return new Promise((resolve) => server.close(() => resolve()));
     },
   };
 }
 
-function createSignalling(server, session, config) {
+function createSignalling(server, session, config, log) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MESSAGE_BYTES });
   let hub = null; // ws
   const phones = new Map(); // id -> { ws, name, muted, warning }
@@ -170,6 +225,7 @@ function createSignalling(server, session, config) {
   const pinger = setInterval(() => {
     for (const ws of wss.clients) {
       if (ws.isAlive === false) {
+        log.write('server', 'socket-dead', { note: 'no answer to ping for 10 s' });
         ws.terminate();
         continue;
       }
@@ -220,6 +276,7 @@ function createSignalling(server, session, config) {
           }
           hub = ws;
           role = 'hub';
+          log.write('server', 'hub-joined');
           send(ws, { type: 'welcome', role, phones: phoneList() });
           for (const p of phones.values()) send(p.ws, { type: 'hub-ready' });
           return;
@@ -239,6 +296,7 @@ function createSignalling(server, session, config) {
           id = crypto.randomBytes(6).toString('hex');
           const p = { ws, name: sanitizeName(msg.name), device, muted: false, warning: null };
           phones.set(id, p);
+          log.write('server', 'phone-joined', { id, name: p.name, device: p.device, from: req.socket.remoteAddress });
           send(ws, { type: 'welcome', role, id, hub: !!hub });
           send(hub, { type: 'phone-joined', id, name: p.name, device: p.device });
           if (hub) send(ws, { type: 'hub-ready' });
@@ -295,7 +353,8 @@ function createSignalling(server, session, config) {
       }
     });
 
-    ws.on('close', () => {
+    ws.on('close', (code, reason) => {
+      log.write('server', 'socket-closed', { role, id, name: phones.get(id)?.name, from: req.socket.remoteAddress, code, reason: reason.toString() });
       clearTimeout(helloTimer);
       if (role === 'hub' && hub === ws) {
         hub = null;

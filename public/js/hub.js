@@ -6,6 +6,7 @@ import { mungeOpus } from '/lib/sdp.js';
 import { SignalClient, preferOpus } from '/js/signal.js';
 import { TestRecording } from '/js/recording.js';
 
+const log = (ev, d) => window.rrLog?.(ev, d);
 const SLOTS = 16;
 const params = new URLSearchParams(location.search);
 const testMode = params.get('test') === '1';
@@ -50,6 +51,7 @@ async function startHub() {
   if (hub.started) return;
   $('start').disabled = true;
   $('start-error').hidden = true;
+  log('hub-start');
   try {
     hub.ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
     await hub.ctx.resume();
@@ -94,20 +96,28 @@ async function startHub() {
     probe?.getTracks().forEach((t) => t.stop());
     navigator.mediaDevices.addEventListener?.('devicechange', refreshDevices);
   } catch (err) {
+    log('hub-start-failed', { name: err.name, message: err.message });
     $('start').disabled = false;
     $('start-error').textContent = `Could not start audio: ${err.message}`;
     $('start-error').hidden = false;
     return;
   }
   hub.started = true;
+  hub.ctx.onstatechange = () => log('audio-context', { state: hub.ctx.state });
+  log('hub-running', { state: hub.ctx.state, sampleRate: hub.ctx.sampleRate, baseLatency: hub.ctx.baseLatency, outputLatency: hub.ctx.outputLatency });
+  setInterval(logStats, 5000);
   $('start-box').hidden = true;
   $('control-box').hidden = false;
   setPill('Running', 'ok');
 
   hub.signal = new SignalClient({ role: 'hub', token: hub.token, name: 'hub' });
   hub.signal.addEventListener('message', (ev) => onSignal(ev.detail));
-  hub.signal.addEventListener('down', () => setPill('Server connection lost - retrying', 'bad'));
+  hub.signal.addEventListener('down', () => {
+    log('socket-down');
+    setPill('Server connection lost - retrying', 'bad');
+  });
   hub.signal.addEventListener('fatal', (ev) => {
+    log('socket-refused', ev.detail);
     setPill(ev.detail.code === 4000 ? 'Another hub page took over' : `Refused: ${ev.detail.reason}`, 'bad');
     for (const id of [...hub.phones.keys()]) removePhone(id);
   });
@@ -150,12 +160,14 @@ async function buildOutput(node) {
 }
 
 function setNoise(on) {
+  log('noise-suppression', { on });
   const t = hub.ctx.currentTime;
   hub.wet.gain.setTargetAtTime(on ? 1 : 0, t, 0.01);
   hub.dry.gain.setTargetAtTime(on ? 0 : 1, t, 0.01);
 }
 
 function noiseUnavailable(why) {
+  log('noise-suppression-failed', { why });
   setNoise(false);
   $('noise').checked = false;
   $('noise').disabled = true;
@@ -169,6 +181,7 @@ async function toggleRecording() {
     if (hub.recording) await stopRecording();
     else await startRecording();
   } catch (err) {
+    log('recording-failed', { message: err.message });
     $('rec-note').textContent = `Test recording failed: ${err.message}`;
   }
   $('rec').disabled = false;
@@ -192,6 +205,7 @@ async function startRecording() {
     hub.recorderNode.port.onmessage = (ev) => onRecorded(ev.data);
   }
   hub.recording = new TestRecording(hub.ctx.sampleRate);
+  log('recording-started');
   hub.recorderNode.port.postMessage({ on: true });
   for (const p of hub.phones.values()) hub.signal.send({ type: 'recording', to: p.id, on: true });
   $('rec').textContent = 'Stop and save';
@@ -225,6 +239,14 @@ async function stopRecording() {
   $('rec').textContent = 'Start test recording';
   const phones = [...hub.phones.values()].map((p) => ({ name: p.name, microphone: safeJson(p.info) }));
   const { name, blob } = await rec.finish({ phones, noiseSuppression: $('noise').checked, browser: navigator.userAgent });
+  const saved = await fetch('/api/recording', { method: 'POST', body: blob, headers: { 'Content-Type': 'application/zip' } })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+  if (saved) {
+    $('rec-note').textContent = `Saved: ${saved.file}`;
+    return;
+  }
+  // the server could not store it: hand it to the browser instead
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -247,12 +269,41 @@ function onWorklet(m) {
     if (m.state.active !== hub.activeId) {
       const prev = hub.activeId;
       hub.activeId = m.state.active;
+      log('chosen-mic', { from: hub.phones.get(prev)?.name, to: hub.phones.get(hub.activeId)?.name, mics: micSummary(m.state) });
       if (prev && hub.phones.has(prev)) hub.signal?.send({ type: 'active', to: prev, on: false });
       if (hub.activeId) hub.signal?.send({ type: 'active', to: hub.activeId, on: true });
     }
   } else if (m.type === 'tap' && hub.tapChunks) {
     hub.tapChunks.push(m.pcm);
   }
+}
+
+// ---------- log ----------
+function micSummary(snap) {
+  return snap.mics.map((m) => ({ phone: hub.phones.get(m.id)?.name, level: m.smoothedDb, floor: m.floorDb, score: m.score, speech: m.speech }));
+}
+
+/** Every 5 s: what the selector sees and how well each phone's sound arrives. */
+async function logStats() {
+  const d = { context: hub.ctx.state, chosen: hub.phones.get(hub.activeId)?.name ?? null, gated: !!hub.snapshot?.gated, noiseSuppression: $('noise').checked, mics: hub.snapshot ? micSummary(hub.snapshot) : [], network: [] };
+  for (const p of hub.phones.values()) {
+    try {
+      for (const r of (await p.pc?.getStats())?.values() ?? []) {
+        if (r.type !== 'inbound-rtp' || r.kind !== 'audio') continue;
+        d.network.push({
+          phone: p.name,
+          packets: r.packetsReceived,
+          lost: r.packetsLost,
+          jitterMs: Math.round(r.jitter * 1000),
+          bufferMs: r.jitterBufferEmittedCount ? Math.round((r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000) : null,
+          patchedPercent: r.totalSamplesReceived ? Math.round((1000 * r.concealedSamples) / r.totalSamplesReceived) / 10 : null,
+        });
+      }
+    } catch (err) {
+      d.network.push({ phone: p.name, error: err.message });
+    }
+  }
+  log('stats', d);
 }
 
 // ---------- devices ----------
@@ -262,6 +313,7 @@ async function refreshDevices() {
   const outs = devices.filter((d) => d.kind === 'audiooutput');
   const ins = devices.filter((d) => d.kind === 'audioinput');
 
+  log('devices', { outputs: outs.map((d) => d.label), inputs: ins.map((d) => d.label) });
   const outSel = $('output-device');
   const prevOut = outSel.value;
   outSel.replaceChildren(option('', 'System default output'));
@@ -293,13 +345,16 @@ function option(value, label) {
 async function setOutputDevice(id) {
   try {
     await hub.ctx.setSinkId(id);
+    log('output', { device: $('output-device').selectedOptions[0]?.textContent });
     $('sink-note').textContent = id ? 'Output device set.' : 'Using the system default output.';
   } catch (err) {
+    log('output-failed', { message: err.message });
     $('sink-note').textContent = `Could not use that device: ${err.message}`;
   }
 }
 
 async function setFarSource(value) {
+  log('far-end', { source: $('far-source').selectedOptions[0]?.textContent });
   // tear down previous source
   hub.far.src?.disconnect();
   if (hub.far.kind !== 'test-tone') hub.far.stream?.getTracks().forEach((t) => t.stop());
@@ -332,6 +387,7 @@ async function setFarSource(value) {
       }
     }
   } catch (err) {
+    log('far-end-failed', { message: err.message });
     $('far-source').value = 'none';
     alert(`Far-end source not available: ${err.message}`);
   }
@@ -425,6 +481,7 @@ function handleOffer(id, sdp) {
   pc.onconnectionstatechange = () => {
     if (p.pc !== pc) return;
     p.conn = pc.connectionState;
+    log('connection', { phone: p.name, state: p.conn });
     // a dead connection: drop the mic from the selector; the phone re-offers
     if (pc.connectionState === 'failed' || pc.connectionState === 'closed') releaseMedia(p);
   };
@@ -444,7 +501,8 @@ function handleOffer(id, sdp) {
     if (p.pc === pc) hub.signal.send({ type: 'speaker', to: id, on: hub.speakerTarget === id && !!hub.far.track });
     if (hub.recording) hub.signal.send({ type: 'recording', to: id, on: true });
   })();
-  p.ready.catch(() => {
+  p.ready.catch((err) => {
+    log('answer-failed', { phone: p.name, message: err?.message });
     if (p.pc === pc) releaseMedia(p);
   });
 }
@@ -466,6 +524,7 @@ function attachMedia(p, pc, stream) {
   p.slot = slot;
   p.src = hub.ctx.createMediaStreamSource(stream);
   p.src.connect(hub.node, 0, slot + 1);
+  log('sound-attached', { phone: p.name, slot });
   if (hub.recorderNode) p.src.connect(hub.recorderNode, 0, slot);
   hub.node.port.postMessage({ type: 'add', id: p.id, slot });
   hub.node.port.postMessage({ type: 'mute', id: p.id, muted: p.muted });
@@ -500,6 +559,7 @@ function releaseMedia(p) {
 function removePhone(id) {
   const p = hub.phones.get(id);
   if (!p) return;
+  log('phone-left', { phone: p.name });
   releaseMedia(p);
   p.card?.remove();
   hub.phones.delete(id);
@@ -517,6 +577,7 @@ function refreshSpeakerOptions() {
 }
 
 function applySpeaker() {
+  log('speaker', { target: hub.phones.get(hub.speakerTarget)?.name ?? hub.speakerTarget, hasFarEnd: !!hub.far.track });
   for (const p of hub.phones.values()) {
     const on = hub.speakerTarget === p.id && !!hub.far.track;
     p.transceiver?.sender.replaceTrack(on ? hub.far.track : null).catch(() => {});

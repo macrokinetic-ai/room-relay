@@ -7,6 +7,7 @@
 //   npm run sim:speaker    (exit code 1 on failure)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -25,8 +26,11 @@ const OTHER = 'Second phone';
 const results = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'room-relay-'));
+const LOGS = path.join(TMP, 'logs');
 const server = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js'), '--http', '--port', '0'], {
   cwd: ROOT,
+  env: { ...process.env, LOG_DIR: LOGS, RECORDINGS_DIR: path.join(TMP, 'recordings') },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 let browser;
@@ -39,6 +43,8 @@ function finish(err) {
   const failed = results.filter((r) => !r.pass).length;
   console.log(failed || err ? `FAIL: ${failed} of ${results.length} checks failed` : `PASS: all ${results.length} checks passed`);
   server.kill('SIGTERM');
+  if (!failed && !err) fs.rmSync(TMP, { recursive: true, force: true });
+  else console.log(`log kept in ${TMP}`);
   Promise.race([browser?.close(), sleep(3000)]).finally(() => process.exit(failed || err ? 1 : 0));
 }
 
@@ -57,7 +63,7 @@ async function main() {
   const mic = writeAudioSet(path.join(ROOT, 'sim', '.out', 'audio'), { markers: false }).get('a'); // voice-like, not real speech
   browser = await chromium.launch({ headless: true, channel: CHANNEL, args: [...ARGS, `--use-file-for-fake-audio-capture=${mic}`] });
 
-  const hub = await (await browser.newContext({ acceptDownloads: true })).newPage();
+  const hub = await (await browser.newContext()).newPage();
   hub.on('pageerror', (e) => console.log('hub page error:', e.message));
   await hub.goto(`${base}/hub?test=1&ns=1`);
   await hub.waitForFunction(() => window.__rr?.started, null, { polling: 200 });
@@ -106,8 +112,10 @@ async function main() {
   await heard('far end returns after the phone page is reloaded');
 
   const banner2 = await phones[SPEAKER].evaluate(() => window.__phone.recordingShown);
-  const [dl] = await Promise.all([hub.waitForEvent('download'), hub.click('#rec')]);
-  const files = unzip(fs.readFileSync(await dl.path()));
+  await hub.click('#rec');
+  await hub.waitForFunction(() => /^Saved: /.test(document.getElementById('rec-note').textContent), null, { polling: 100, timeout: 20000 });
+  const zipFile = (await hub.textContent('#rec-note')).replace('Saved: ', '');
+  const files = unzip(fs.readFileSync(zipFile));
   const wavs = Object.entries(files).filter(([n]) => n.endsWith('.wav'));
   const loud = wavs.map(([n, b]) => `${n} ${peakDb(b).toFixed(0)} dB, ${((b.length - 44) / 2 / b.readUInt32LE(24)).toFixed(1)} s`);
   const want = [`phone ${SPEAKER}.wav`, `phone ${OTHER}.wav`, 'chosen mic.wav', 'final sound.wav', 'far end.wav', 'levels.csv', 'notes.json'];
@@ -115,6 +123,23 @@ async function main() {
     name: 'the test recording has one track per phone, all the same length and not silent',
     pass: banner2 && want.every((n) => files[n]) && new Set(wavs.map(([, b]) => b.length)).size === 1 && wavs.every(([, b]) => peakDb(b) > -60),
     detail: loud.join('; '),
+  });
+
+  await sleep(2500); // the pages send their log every second
+  const logText = fs.readdirSync(LOGS).map((f) => fs.readFileSync(path.join(LOGS, f), 'utf8')).join('');
+  const lines = logText.trim().split('\n').map((l) => JSON.parse(l));
+  const has = (src, ev) => lines.some((l) => l.src === src && l.ev === ev);
+  const missing = [
+    ['server', 'started'], ['server', 'phone-joined'], ['server', 'socket-closed'], ['server', 'recording-saved'],
+    ['phone', 'page-loaded'], ['phone', 'mic-open'], ['phone', 'connection'], ['phone', 'stats'], ['phone', 'speaker-role'], ['phone', 'socket-down'],
+    ['hub', 'hub-running'], ['hub', 'chosen-mic'], ['hub', 'stats'],
+  ].filter(([s, e]) => !has(s, e));
+  const secret = new URL(joinUrl).searchParams.get('t');
+  const errors = lines.filter((l) => /error|reject|failed/.test(l.ev));
+  results.push({
+    name: 'the log tells the whole story, without errors or the session code',
+    pass: !missing.length && !errors.length && !logText.includes(secret),
+    detail: `${lines.length} lines; missing: ${JSON.stringify(missing)}; errors: ${JSON.stringify(errors).slice(0, 600)}; code leaked: ${logText.includes(secret)}`,
   });
 
   await hub.selectOption('#speaker-target', 'local');

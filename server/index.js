@@ -20,6 +20,7 @@ try {
   const addr = await relay.listen();
   const scheme = config.http ? 'http' : 'https';
   const hubUrl = `${scheme}://${config.http ? '127.0.0.1' : 'localhost'}:${addr.port}/hub`;
+  if (relay.log.file) console.log(`Log file: ${relay.log.file}`);
   console.log(`room-relay listening on ${scheme}://${config.host ?? '*'}:${addr.port}`);
   console.log(`Open the hub on this machine: ${hubUrl}`);
   if (config.http) {

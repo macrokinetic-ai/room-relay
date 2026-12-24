@@ -4,6 +4,7 @@
 import { mungeOpus } from '/lib/sdp.js';
 import { SignalClient, preferOpus } from '/js/signal.js';
 
+const log = (ev, d) => window.rrLog?.(ev, d);
 const params = new URLSearchParams(location.search);
 const token = params.get('t');
 const rawAudio = params.get('proc') === 'off'; // disable browser audio processing (tests)
@@ -76,12 +77,17 @@ async function start() {
   $('consent-error').hidden = true;
   const name = ($('name').value || '').trim() || 'Phone';
   safeSet('room-relay-name', name);
+  window.rrLogWho?.(name, deviceId());
+  log('join-tapped', { name });
   try {
     // AudioContext and media element must be unlocked inside this tap.
     const AC = window.AudioContext || window.webkitAudioContext;
     state.ctx = new AC();
+    state.ctx.onstatechange = () => log('audio-context', { state: state.ctx.state });
     await state.ctx.resume();
+    log('audio-context', { state: state.ctx.state, sampleRate: state.ctx.sampleRate });
     state.speakerEl = new Audio();
+    for (const ev of ['play', 'pause', 'stalled', 'error']) state.speakerEl.addEventListener(ev, () => log(`speaker-${ev}`, { muted: state.speakerEl.muted }));
     state.speakerEl.autoplay = true;
     state.speakerEl.playsInline = true;
     state.speakerEl.muted = true;
@@ -90,6 +96,7 @@ async function start() {
 
     await acquire();
   } catch (err) {
+    log('start-failed', { name: err?.name, message: err?.message });
     $('start').disabled = false;
     const e = $('consent-error');
     e.textContent =
@@ -105,15 +112,18 @@ async function start() {
   $('phone-name').textContent = name;
   requestWakeLock();
   meterLoop();
+  setInterval(logStats, 5000);
 
   state.signal = new SignalClient({ role: 'phone', token, name, device: deviceId() });
   state.signal.addEventListener('message', (ev) => onSignal(ev.detail));
   state.signal.addEventListener('down', () => {
+    log('socket-down');
     setConn('Reconnecting', 'bad');
     closePeer();
     addWarning('conn-lost');
   });
   state.signal.addEventListener('fatal', (ev) => {
+    log('socket-refused', ev.detail);
     closePeer();
     const why = ev.detail.code === 4001 ? 'The session code is no longer valid. Scan the QR code on the hub again.'
       : ev.detail.code === 4000 ? 'This phone joined again in another page or tab.'
@@ -131,6 +141,7 @@ async function acquire() {
   // phone can cancel the sound it plays.
   const processing = state.speaker && !rawAudio;
   const audio = { echoCancellation: processing, noiseSuppression: processing, autoGainControl: false, channelCount: 1 };
+  const asked = Date.now();
   const stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
   const track = stream.getAudioTracks()[0];
   if (!track) throw new Error('no audio track');
@@ -139,8 +150,10 @@ async function acquire() {
   state.stream = stream;
   state.track = track;
   state.processing = processing;
+  log('mic-open', { ms: Date.now() - asked, label: track.label, asked: audio, got: track.getSettings?.() });
   clearWarning('mic-interrupted'); // some browsers mute the old track first
   track.enabled = !state.muted;
+  for (const ev of ['ended', 'mute', 'unmute']) track.addEventListener(ev, () => log(`mic-${ev}`, { current: state.track === track }));
   track.addEventListener('ended', () => {
     if (state.track === track && !state.stopped) {
       addWarning('mic-ended');
@@ -200,7 +213,10 @@ function onSignal(msg) {
       addWarning('no-hub');
       break;
     case 'answer':
-      state.pc?.setRemoteDescription({ type: 'answer', sdp: mungeOpus(msg.sdp) }).catch(() => schedulePeerRestart());
+      state.pc?.setRemoteDescription({ type: 'answer', sdp: mungeOpus(msg.sdp) }).catch((err) => {
+        log('answer-failed', { message: err?.message });
+        schedulePeerRestart();
+      });
       break;
     case 'ice':
       if (state.pc && msg.candidate) state.pc.addIceCandidate(msg.candidate).catch(() => {});
@@ -227,7 +243,9 @@ async function startPeer() {
   state.pc = pc;
   const tr = pc.addTransceiver(state.track, { direction: 'sendrecv', streams: [state.stream] });
   preferOpus(tr);
+  pc.oniceconnectionstatechange = () => log('ice', { state: pc.iceConnectionState });
   pc.onicecandidate = (ev) => {
+    if (ev.candidate) log('candidate', { type: ev.candidate.type, protocol: ev.candidate.protocol });
     if (ev.candidate) state.signal.send({ type: 'ice', candidate: ev.candidate.toJSON() });
   };
   pc.ontrack = (ev) => {
@@ -238,6 +256,7 @@ async function startPeer() {
   pc.onconnectionstatechange = () => {
     if (state.pc !== pc) return;
     const cs = pc.connectionState;
+    log('connection', { state: cs });
     clearTimeout(state.disconnectTimer);
     if (cs === 'connected') {
       setConn('Connected', 'ok');
@@ -259,7 +278,8 @@ async function startPeer() {
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     state.signal.send({ type: 'offer', sdp: mungeOpus(pc.localDescription.sdp) });
-  } catch {
+  } catch (err) {
+    log('offer-failed', { message: err?.message });
     schedulePeerRestart();
   }
 }
@@ -286,6 +306,7 @@ function closePeer() {
 }
 
 function setSpeaker(on) {
+  if (state.speaker !== !!on) log('speaker-role', { on: !!on });
   state.speaker = !!on;
   if (state.speakerEl) {
     state.speakerEl.muted = !state.speaker;
@@ -314,6 +335,7 @@ function micInfo() {
 }
 
 function setMuted(m) {
+  log('mute', { on: m });
   state.muted = m;
   if (state.track) state.track.enabled = !m;
   const b = $('mute');
@@ -333,12 +355,14 @@ function setConn(text, cls) {
 function addWarning(key) {
   if (state.stopped || state.warnings.has(key)) return;
   state.warnings.add(key);
+  log('warning', { key });
   renderWarning();
   sendState();
 }
 
 function clearWarning(key) {
   if (!state.warnings.delete(key)) return;
+  log('warning-cleared', { key });
   renderWarning();
   sendState();
 }
@@ -413,12 +437,15 @@ async function requestWakeLock() {
   try {
     const lock = await navigator.wakeLock.request('screen');
     state.wakeLock = lock;
+    log('wake-lock', { on: true });
     $('wake-state').textContent = 'Kept awake';
     lock.addEventListener('release', () => {
       state.wakeLock = null;
+      log('wake-lock', { on: false });
       $('wake-state').textContent = 'May sleep - tap the page';
     });
-  } catch {
+  } catch (err) {
+    log('wake-lock', { on: false, message: err?.message });
     $('wake-state').textContent = 'Keep the screen on manually';
   }
 }
@@ -438,6 +465,8 @@ function meterLoop() {
       let s = 0;
       for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
       db = 10 * Math.log10(s / buf.length + 1e-12);
+      state.peakDb = Math.max(state.peakDb ?? -100, db);
+      state.lowDb = Math.min(state.lowDb ?? 0, db);
     }
     const pct = Math.max(0, Math.min(100, ((db + 70) / 70) * 100));
     fill.style.width = `${pct}%`;
@@ -447,9 +476,42 @@ function meterLoop() {
   requestAnimationFrame(tick);
 }
 
+// ---------- log ----------
+/** Every 5 s: is sound coming in, is it leaving, how good is the network. */
+async function logStats() {
+  if (state.stopped) return;
+  const t = state.track;
+  const d = {
+    level: { loudest: round(state.peakDb), quietest: round(state.lowDb) },
+    mic: t && { state: t.readyState, muted: t.muted, enabled: t.enabled },
+    context: state.ctx?.state,
+    connection: state.pc?.connectionState ?? 'none',
+    active: state.active,
+    speaker: state.speaker,
+    wakeLock: !!state.wakeLock,
+  };
+  state.peakDb = state.lowDb = undefined;
+  try {
+    for (const r of (await state.pc?.getStats())?.values() ?? []) {
+      if (r.type === 'outbound-rtp') d.sent = { packets: r.packetsSent, bytes: r.bytesSent };
+      else if (r.type === 'remote-inbound-rtp') d.heardByHub = { lost: r.packetsLost, jitter: r.jitter, roundTrip: r.roundTripTime };
+      else if (r.type === 'inbound-rtp') d.received = { packets: r.packetsReceived, lost: r.packetsLost, level: r.audioLevel };
+      else if (r.type === 'candidate-pair' && r.nominated) d.path = { state: r.state, roundTrip: r.currentRoundTripTime };
+    }
+  } catch (err) {
+    d.statsError = err?.message;
+  }
+  log('stats', d);
+}
+
+function round(v) {
+  return v === undefined ? null : Math.round(v * 10) / 10;
+}
+
 // ---------- stop ----------
 function stop(title, text) {
   state.stopped = true;
+  log('stopped', { title, text });
   closePeer();
   state.signal?.close();
   state.stream?.getTracks().forEach((t) => t.stop());

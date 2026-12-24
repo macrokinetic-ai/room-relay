@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: MIT
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import WebSocket from 'ws';
 import { loadConfig } from '../server/config.js';
 import { CertError, createRoomRelayServer, isLoopback, tokensEqual } from '../server/app.js';
 
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'room-relay-test-'));
 let relay;
 let base;
 
 before(async () => {
-  relay = createRoomRelayServer(loadConfig(['--http', '--port', '0'], {}));
+  relay = createRoomRelayServer(loadConfig(['--http', '--port', '0'], { LOG_DIR: path.join(TMP, 'logs'), RECORDINGS_DIR: path.join(TMP, 'recordings') }));
   const addr = await relay.listen();
   base = `http://127.0.0.1:${addr.port}`;
 });
 
-after(() => relay.close());
+after(async () => {
+  await relay.close();
+  fs.rmSync(TMP, { recursive: true, force: true });
+});
 
 function open(onMessage) {
   return new Promise((resolve, reject) => {
@@ -168,4 +175,34 @@ test('missing certificates give a clear error', () => {
 test('HTTP mode always binds to loopback', () => {
   assert.equal(loadConfig(['--http', '--host', '0.0.0.0'], {}).host, '127.0.0.1');
   assert.throws(() => loadConfig(['--port', 'abc'], {}));
+});
+
+test('the log takes entries only from a joined phone, corrects its clock and hides the session code', async () => {
+  const { token } = await (await fetch(`${base}/api/session`)).json();
+  const post = (body) => fetch(`${base}/api/log`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const now = Date.now() - 3_600_000; // this phone's clock is an hour slow
+  const entries = [{ at: now - 1000, ev: 'mic-open', d: { sampleRate: 48000 } }, { nonsense: true }, { ev: 'big', d: { x: 'y'.repeat(9000) } }];
+  assert.equal((await post({ src: 'phone', t: 'wrong', now, entries })).status, 403);
+  assert.equal((await post({ src: 'phone', t: token, name: 'iPhone 6s', now, entries })).status, 204);
+  await fetch(`${base}/phone?t=${token}`);
+  const text = await waitFor(() => {
+    const s = fs.readFileSync(relay.log.file, 'utf8');
+    return s.includes('"/phone"') && s;
+  });
+  assert.ok(!text.includes(token));
+  const lines = text.trim().split('\n').map((l) => JSON.parse(l));
+  const mic = lines.filter((l) => l.ev === 'mic-open');
+  assert.equal(mic.length, 1);
+  assert.equal(mic[0].name, 'iPhone 6s');
+  assert.ok(Math.abs(Date.parse(mic[0].t) - (Date.now() - 1000)) < 5000, 'clock corrected');
+  assert.deepEqual(lines.find((l) => l.ev === 'big').d, { tooLong: true });
+});
+
+test('test recordings are saved only when they come from the hub page itself', async () => {
+  const send = (origin) => fetch(`${base}/api/recording`, { method: 'POST', body: 'zip', headers: origin ? { Origin: origin } : {} });
+  assert.equal((await send(null)).status, 403);
+  assert.equal((await send('https://evil.example')).status, 403);
+  const res = await send(base);
+  assert.equal(res.status, 200);
+  assert.equal(fs.readFileSync((await res.json()).file, 'utf8'), 'zip');
 });

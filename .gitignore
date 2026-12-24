@@ -12,6 +12,7 @@ certs/*
 # simulator output, recordings and captured audio
 sim/.out/
 recordings/
+logs/
 *.wav
 *.webm
 test-results/
