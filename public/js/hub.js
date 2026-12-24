@@ -5,6 +5,7 @@
 import { mungeOpus } from '/lib/sdp.js';
 import { SignalClient, preferOpus } from '/js/signal.js';
 import { TestRecording } from '/js/recording.js';
+import { AutoLevel, softLimitCurve } from '/lib/level.js';
 
 const log = (ev, d) => window.rrLog?.(ev, d);
 const SLOTS = 16;
@@ -37,6 +38,8 @@ const hub = {
   problem: null, // { title, text } shown instead of the normal status
   heardAt: 0,
   pausedSent: false,
+  levels: new Map(), // phone (device id) -> AutoLevel: how loud its speech is
+  gainDb: 0,
 };
 
 // ---------- session / QR ----------
@@ -136,11 +139,17 @@ async function buildOutput(node) {
   const ctx = hub.ctx;
   hub.mix = ctx.createGain();
   hub.mix.connect(ctx.destination);
+  // automatic volume first: noise removal works badly on very quiet sound
+  hub.level = ctx.createGain();
+  node.connect(hub.level);
+  const limiter = ctx.createWaveShaper();
+  limiter.curve = softLimitCurve();
+  limiter.connect(hub.mix);
   hub.dry = ctx.createGain();
   hub.wet = ctx.createGain();
   hub.wet.gain.value = 0;
-  node.connect(hub.dry).connect(hub.mix);
-  hub.wet.connect(hub.mix);
+  hub.level.connect(hub.dry).connect(limiter);
+  hub.wet.connect(limiter);
   const box = $('noise');
   if (testMode && params.get('ns') !== '1') box.checked = false; // the simulator's identification tones are "noise"
   try {
@@ -158,7 +167,7 @@ async function buildOutput(node) {
     });
     // never let a broken engine silence the meeting
     ns.onprocessorerror = () => noiseUnavailable('it stopped working');
-    node.connect(ns).connect(hub.wet);
+    hub.level.connect(ns).connect(hub.wet);
     setNoise(box.checked);
   } catch (err) {
     noiseUnavailable(err.message);
@@ -170,6 +179,25 @@ function setNoise(on) {
   const t = hub.ctx.currentTime;
   hub.wet.gain.setTargetAtTime(on ? 1 : 0, t, 0.01);
   hub.dry.gain.setTargetAtTime(on ? 0 : 1, t, 0.01);
+}
+
+/** Follow the chosen phone: learn how loud its speech is and set the volume for it. */
+function autoLevel(snap) {
+  const p = hub.phones.get(snap.active);
+  const m = p && snap.mics.find((x) => x.id === p.id);
+  if (!m) return;
+  const key = p.device || p.id;
+  let lv = hub.levels.get(key);
+  if (!lv) hub.levels.set(key, (lv = new AutoLevel()));
+  if (m.speech && !snap.gated) lv.hear(m.smoothedDb);
+  const want = $('auto-level').checked ? lv.gainDb ?? hub.gainDb : 0;
+  if (Math.abs(want - hub.gainDb) < 0.5) return;
+  if (Math.abs(want - (hub.gainLogged ?? 0)) >= 3) {
+    hub.gainLogged = want;
+    log('volume', { phone: p.name, speechDb: Math.round(lv.speechDb ?? 0), gainDb: Math.round(want) });
+  }
+  hub.gainDb = want;
+  hub.level.gain.setTargetAtTime(10 ** (want / 20), hub.ctx.currentTime, 0.08);
 }
 
 function noiseUnavailable(why) {
@@ -249,7 +277,7 @@ async function stopRecording() {
   $('rec').classList.remove('on');
   $('rec-flag').hidden = true;
   const phones = [...hub.phones.values()].map((p) => ({ name: p.name, microphone: safeJson(p.info) }));
-  const { name, blob } = await rec.finish({ phones, noiseSuppression: $('noise').checked, browser: navigator.userAgent });
+  const { name, blob } = await rec.finish({ phones, noiseSuppression: $('noise').checked, automaticVolume: $('auto-level').checked, browser: navigator.userAgent });
   const saved = await fetch('/api/recording', { method: 'POST', body: blob, headers: { 'Content-Type': 'application/zip' } })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
@@ -277,6 +305,7 @@ function safeJson(s) {
 function onWorklet(m) {
   if (m.type === 'state') {
     hub.snapshot = m.state;
+    autoLevel(m.state);
     if (m.state.active !== hub.activeId) {
       const prev = hub.activeId;
       hub.activeId = m.state.active;
@@ -296,7 +325,7 @@ function micSummary(snap) {
 
 /** Every 5 s: what the selector sees and how well each phone's sound arrives. */
 async function logStats() {
-  const d = { context: hub.ctx.state, chosen: hub.phones.get(hub.activeId)?.name ?? null, gated: !!hub.snapshot?.gated, noiseSuppression: $('noise').checked, mics: hub.snapshot ? micSummary(hub.snapshot) : [], network: [] };
+  const d = { context: hub.ctx.state, chosen: hub.phones.get(hub.activeId)?.name ?? null, gated: !!hub.snapshot?.gated, noiseSuppression: $('noise').checked, volumeDb: Math.round(hub.gainDb), mics: hub.snapshot ? micSummary(hub.snapshot) : [], network: [] };
   for (const p of hub.phones.values()) {
     try {
       for (const r of (await p.pc?.getStats())?.values() ?? []) {

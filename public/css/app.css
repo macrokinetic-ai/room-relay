@@ -135,6 +135,8 @@ fieldset { border: 0; margin: 0 0 20px; padding: 0; }
 legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
 fieldset label { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; }
 fieldset input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--text); flex: none; }
+label.check { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 20px; }
+label.check input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--text); flex: none; }
 fieldset:disabled { opacity: 0.5; }
 .tech { font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) {
