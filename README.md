@@ -34,7 +34,7 @@ simulated phones, synthetic voice-like audio, the hub's real output).
   shows a QR join link and relays WebRTC signalling. No audio goes through it.
 * **Phone page**: asks for consent, captures the microphone and streams it to
   the hub. Big mute button, level meter, keeps the screen awake where the
-  browser allows it, and warns loudly (flashing screen, vibration, beep) if the
+  browser allows it, and warns loudly (red message, vibration, beep) if the
   microphone stops, the page goes to the background or the connection drops.
   It reconnects by itself.
 * **Hub page**: receives every phone, runs the selector in an AudioWorklet and
@@ -49,7 +49,10 @@ simulated phones, synthetic voice-like audio, the hub's real output).
 
 ## Quick start (macOS)
 
-You need Node.js 24, desktop Chrome, mkcert and a virtual audio device
+Shortcut: double-click `start.command`. It checks what is missing, makes the
+certificate, starts the server and opens the hub.
+
+By hand: you need Node.js 24, desktop Chrome, mkcert and a virtual audio device
 (BlackHole 2ch). Full walkthrough, including trusting the certificate on test
 phones: [docs/macos-setup.md](docs/macos-setup.md).
 
@@ -66,37 +69,48 @@ npm start
 ```
 
 1. Open **https://localhost:8443/hub** in Chrome on the laptop and click
-   **Start hub**.
-2. Set **Output** to **BlackHole 2ch**, and choose BlackHole 2ch as the
+   **Start**.
+2. In **Sound settings** set **Send the room's sound to** to **BlackHole 2ch**, and choose BlackHole 2ch as the
    microphone in your meeting app.
 3. On each phone (on the same Wi-Fi, trusting the mkcert CA), scan the QR code
-   on the hub, open the link and tap **Allow microphone and join**. Keep the
+   on the hub, open the link and type a name such as Table 1 and tap
+   **Start microphone**. Keep the
    page open, in front and unlocked.
-4. Optional: choose a **Far-end audio** source so the phones are muted while
-   the remote side talks (half-duplex), or **Headphones** mode for no gating.
+4. Optional: choose a **Listen to the people online from** source so the phones are muted while
+   the remote side talks (half-duplex), or **Never pause** for no gating.
 
 ## What works
 
 * Any number of phones up to 16, joining by QR code, with explicit consent.
-* One active microphone at a time, chosen by level with hysteresis and hold;
+* One active microphone at a time, chosen by how clearly its speech stands above
+  its own background noise, with hysteresis and hold. Phones with different
+  microphone gain compare fairly;
   steady noise (fans, projectors) is learned as noise, not speech.
+* Noise suppression on the hub (RNNoise) for fans, air conditioning and hum. It
+  does not remove other people talking.
+* Test recordings: every phone, the chosen mic and the final sound as aligned
+  WAV files, plus the levels the selector saw. Off until you press the button.
 * Muting from the phone; the hub skips muted phones.
 * A phone dropping (crash, Wi-Fi, closed page) does not stop or glitch the
   output: the selector moves on to the next best phone.
 * Output to a chosen device (`setSinkId`), so the meeting app sees a single
   microphone.
 * Half-duplex gating from a far-end source (an input device or a browser tab),
-  with a manual override (auto / force open / force gated) and a headphones
-  mode without gating.
-* One playback endpoint: the laptop, or one chosen phone as the speaker.
+  with a manual override (automatic / keep on / keep paused) and a *Never pause*
+  mode for headphones.
+* Playback on the laptop, on one chosen phone, or on all phones at once. The
+  chosen phone gets the far end back by itself after a dropped connection or a
+  reloaded page.
+* One phone as both microphone and speaker: see [docs/iphone.md](docs/iphone.md).
 * Loud warnings and automatic reconnects on the phones.
 
 ## What does not work yet
 
 * **No full-duplex echo cancellation.** While the far end talks, the room is
   muted; people in the room cannot interrupt (no double-talk).
-* **No multi-speaker playback.** Exactly one device plays the far end; several
-  phones playing in sync is not implemented.
+* **Several phones playing are not kept in step.** *All phones* sends the far
+  end to every phone, but each plays it with its own delay (tens of
+  milliseconds apart), which can sound like a short echo between them.
 * **Phones must stay in the foreground.** On iOS the page must stay in front
   with the screen unlocked; many Android phones also stop the microphone when
   the screen locks. The page asks for a screen wake lock and warns, but it
@@ -116,7 +130,9 @@ npm start
   says what happens to the audio.
 * **Nothing is recorded** by default. Audio goes from the phones to the hub
   over the local network and on to the output device you chose; it is not
-  stored. (The simulator records the hub's output only in its test mode, on
+  stored. The hub has a **Record a test** button: while it is on, every phone
+  shows a red "Recording" bar, and the files are saved only on the hub computer.
+  (The simulator records the hub's output only in its test mode, on
   your machine, to make the demo.)
 * No analytics, no accounts, no cookies, no external network requests: no
   CDN, no fonts, no STUN/TURN servers. The pages are served by the laptop with
@@ -131,6 +147,7 @@ npm start
 npm test                          # unit tests: selector, SDP munging, signalling server
 npx playwright install chromium   # once: the headless Chromium used by the simulator
 npm run sim                       # end-to-end simulator (about 45 s)
+npm run sim:speaker               # one phone as mic and speaker, with dropped connections
 ```
 
 `npm run sim` starts the server in HTTP mode on 127.0.0.1, opens a hub page and
@@ -158,10 +175,10 @@ It checks:
 * only the selected phone's tone is in the output (the others at least 30 dB
   lower), and phones overlap only inside crossfades;
 * half-duplex gating: gated while the far end talks, reopened after, and kept
-  open with **Force open**.
+  open with **Keep the microphones on**.
 
 It prints a PASS/FAIL summary and exits non-zero on failure. GitHub Actions
-runs `npm test` and `npm run sim` on Ubuntu and macOS with Node.js 24.
+runs `npm test`, `npm run sim` and `npm run sim:speaker` on Ubuntu and macOS with Node.js 24.
 
 `npm run demo` runs the same scenario without the identification tones and
 writes `docs/demo.mp4` and `docs/demo.gif` (needs ffmpeg).
@@ -184,6 +201,8 @@ affiliated with or endorsed by them.
 
 ## Licence and credits
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Noise suppression uses
+[@sapphi-red/web-noise-suppressor](https://github.com/sapphi-red/web-noise-suppressor)
+(MIT), which contains [RNNoise](https://github.com/xiph/rnnoise) (BSD).
 
 Benny Chan – MacroKinetic MediaTech Limited, London

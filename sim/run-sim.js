@@ -25,7 +25,8 @@ const START_ATTEMPTS = 6;
 // Full Chromium in new headless mode (installed by `npx playwright install chromium`).
 // It behaves like desktop Chrome; the minimal headless shell does not run
 // requestAnimationFrame / device enumeration reliably for this workload.
-const CHANNEL = 'chromium';
+// Set RR_CHANNEL (for example to "chrome") to use an installed browser instead.
+const CHANNEL = process.env.RR_CHANNEL || 'chromium';
 // No real audio devices are needed (CI machines have none): fake output.
 const BASE_ARGS = [
   '--autoplay-policy=no-user-gesture-required',
@@ -73,7 +74,7 @@ async function main() {
   if (verbose) hub.on('console', (m) => log('hub:', m.text()));
   await hub.goto(`${base}/hub?test=1`);
   await hub.waitForFunction(() => window.__rr && window.__rr.started, null, { timeout: 20000, polling: 200 }).catch(async (err) => {
-    const why = await hub.evaluate(() => [document.getElementById('engine-state')?.textContent, document.getElementById('start-error')?.textContent]);
+    const why = await hub.evaluate(() => [document.getElementById('status')?.textContent, document.getElementById('start-error')?.textContent]);
     throw new Error(`hub did not start: ${why.join(' / ')} (${err.message})`);
   });
   const markers = Object.fromEntries(PHONES.filter((p) => p.marker).map((p) => [p.name, p.marker]));

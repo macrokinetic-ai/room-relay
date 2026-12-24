@@ -17,10 +17,12 @@
     "certs": "node scripts/make-certs.js",
     "test": "node --test \"test/*.test.js\"",
     "sim": "node sim/run-sim.js",
+    "sim:speaker": "node sim/run-speaker-sim.js",
     "demo": "node sim/run-sim.js --demo",
     "audio": "node sim/make-audio.js"
   },
   "dependencies": {
+    "@sapphi-red/web-noise-suppressor": "0.4.2",
     "express": "5.2.1",
     "qrcode-generator": "2.0.4",
     "ws": "8.23.1"

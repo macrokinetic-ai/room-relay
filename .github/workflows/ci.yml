@@ -27,6 +27,7 @@ jobs:
       - name: Install Chromium for the simulator
         run: npx playwright install --with-deps chromium
       - run: npm run sim
+      - run: npm run sim:speaker
       - name: Keep simulator samples on failure
         if: failure()
         uses: actions/upload-artifact@v4

@@ -29,6 +29,8 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
     certFile: path.resolve(ROOT, flags.cert ?? env.CERT_FILE ?? 'certs/cert.pem'),
     keyFile: path.resolve(ROOT, flags.key ?? env.KEY_FILE ?? 'certs/key.pem'),
     publicHost: flags['public-host'] ?? env.PUBLIC_HOST ?? null,
+    logDir: env.LOG_DIR ?? path.join(ROOT, 'logs'), // empty = no log
+    recordingsDir: env.RECORDINGS_DIR ?? path.join(ROOT, 'recordings'),
     maxPhones: Number(env.MAX_PHONES ?? 16),
   };
 }

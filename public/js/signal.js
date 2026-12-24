@@ -2,11 +2,12 @@
 // Small WebSocket signalling client with automatic reconnect.
 
 export class SignalClient extends EventTarget {
-  constructor({ role, token, name }) {
+  constructor({ role, token, name, device }) {
     super();
     this.role = role;
     this.token = token;
     this.name = name;
+    this.device = device; // stable id, so the hub recognises a phone that rejoins
     this.ws = null;
     this.retryMs = 1000;
     this.closed = false;
@@ -20,7 +21,7 @@ export class SignalClient extends EventTarget {
     const ws = new WebSocket(`${scheme}://${location.host}/ws`);
     this.ws = ws;
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'hello', role: this.role, token: this.token, name: this.name }));
+      ws.send(JSON.stringify({ type: 'hello', role: this.role, token: this.token, name: this.name, device: this.device }));
     };
     ws.onmessage = (ev) => {
       let msg;
@@ -47,10 +48,20 @@ export class SignalClient extends EventTarget {
       }
       this.dispatchEvent(new CustomEvent('down', { detail: { wasConnected: was } }));
       if (this.closed) return;
-      setTimeout(() => this.connect(), this.retryMs);
+      this.timer = setTimeout(() => this.connect(), this.retryMs);
       this.retryMs = Math.min(10_000, this.retryMs * 2);
     };
     ws.onerror = () => {};
+  }
+
+  /** Try again at once instead of waiting for the next retry. */
+  retryNow() {
+    if (this.closed || this.connected || this.fatal) return;
+    clearTimeout(this.timer);
+    const old = this.ws;
+    this.retryMs = 1000;
+    this.connect(); // the old socket's close event is ignored from here on
+    old?.close();
   }
 
   send(msg) {

@@ -58,8 +58,10 @@ phone mic ──getUserMedia──> Opus (mono, 32 kbps, FEC) ──WebRTC/LAN�
                      virtual audio device the meeting app uses as its mic)
 ```
 
-* **Phone capture.** `getUserMedia({audio:{channelCount:1, echoCancellation:true,
-  noiseSuppression:true, autoGainControl:false}})`. Automatic gain control is
+* **Phone capture.** `getUserMedia({audio:{channelCount:1, echoCancellation:false,
+  noiseSuppression:false, autoGainControl:false}})`. Only the phone that is the
+  speaker turns echo cancellation and noise suppression on, because only that
+  phone can cancel its own sound. Automatic gain control is
   off so that levels from different phones stay comparable; the selector
   compares levels. (`?proc=off` turns all browser processing off; the
   simulator uses it.)
@@ -70,9 +72,13 @@ phone mic ──getUserMedia──> Opus (mono, 32 kbps, FEC) ──WebRTC/LAN�
 * **Hub input.** Every remote stream is also attached to a muted `<audio>`
   element: Chrome only feeds remote WebRTC audio into Web Audio while a media
   element consumes it. Each phone gets one of 16 worklet input slots.
-* **Output.** The worklet output (mono) goes to `AudioContext.destination`,
+* **Noise suppression.** The selected mic passes through RNNoise (WebAssembly in
+  its own AudioWorklet, 48 kHz, about 13 ms extra delay). It runs once, after the
+  selection, so the selector always compares unprocessed levels. If it cannot
+  load, the sound goes straight through.
+* **Output.** The result (mono) goes to `AudioContext.destination`,
   whose device is chosen with `AudioContext.setSinkId()`.
-* **Playback endpoint.** Exactly one: either the laptop (the meeting app plays
+* **Who plays the far end.** Exactly one: either the laptop (the meeting app plays
   the far end itself) or one chosen phone. For a phone, the hub puts the
   far-end track on that phone's existing transceiver with
   `RTCRtpSender.replaceTrack()` (no renegotiation) and every other phone gets
@@ -94,7 +100,9 @@ All parameters are in `DEFAULTS` in `lib/selector.js`.
 | `digitalSilenceDb` | -100 dBFS | blocks below this are "no signal" (stream not flowing yet, muted track, dead mic) and never move a mic's floor |
 | `warmupMs` | 1000 ms | after a mic's signal starts, its floor follows the level both ways and it cannot be speech yet (codec and jitter buffer settling) |
 | `dropoutDb` / `dropoutMaxMs` | 12 dB / 1000 ms | a sudden drop more than 12 dB below the floor is treated as a stream hiccup (concealment fading out), not as the room getting quieter: for up to 1 s it does not move the floor, then the mic re-warms for 300 ms. A real drop that lasts longer than 1 s is followed. |
-| `switchMarginDb` | 4 dB | a candidate must be at least this much louder than the active mic |
+| `switchMarginDb` | 4 dB | a candidate must score at least this much better than the active mic |
+| `rankBy` | `snr` | score = smoothed level above the mic's own noise floor (as it was before the current speech); `level` compares plain loudness |
+| `speechBand` | on | levels are measured between 250 Hz and 4 kHz; the audio itself is not filtered |
 | `switchMs` | 150 ms | ...for 150 ms in a row (the 8th consecutive 20 ms block) |
 | `holdMs` | 400 ms | no further switch for 400 ms after a switch |
 | `rampMs` | 10 ms | equal-power crossfade on a switch; also the gate ramp |
@@ -114,9 +122,9 @@ Per block, for every mic:
 Then the decision:
 
 * Candidates are mics that are not muted and have `speech`.
-* With no active mic yet, the loudest candidate is selected at once.
+* With no active mic yet, the best-scoring candidate is selected at once.
 * Otherwise every other mic collects *evidence*: +20 ms for each block in
-  which it is over its speech threshold and its smoothed level is at least
+  which it is over its speech threshold and its score is at least
   4 dB above the active mic's, -10 ms (half rate) for each block in which it
   is not, reset when it stops speaking. A mic with 150 ms of evidence takes
   over once 400 ms have passed since the last switch. A sustained advantage
@@ -155,8 +163,8 @@ when the far end is talking, the room mics are muted ("gated").
 * While gated the output ramps to zero over 10 ms and the selector is frozen
   (levels are still tracked, but no switch happens), so the echo does not
   move the selection to the mic nearest the loudspeaker.
-* Modes: **Half-duplex** (default) with a manual override **Auto / Force open /
-  Force gated**, and **Headphones** (never gate) for the clean baseline when
+* Modes: **Pause the room microphones** (default) with a manual override **Automatic / Keep on /
+  Keep paused**, and **Never pause** (never gate) for the clean baseline when
   nobody in the room plays the far end out loud.
 
 Limits: the room cannot interrupt the far end (double-talk is lost on the
@@ -171,7 +179,7 @@ meeting audio does not reach the hub, nothing is gated.
 | WebRTC fails but the socket stays up | The hub releases that phone's input; the phone re-offers after 1 s. |
 | A remote stream stalls | Its level falls to digital silence; it stops being a candidate and the next talker wins normally. |
 | The hub page reloads | Phones get `hub-gone`, show "Hub not running", and re-offer on `hub-ready`. |
-| Capture stops on a phone (track `ended`/`mute`, page hidden, connection lost) | A full-screen flashing warning, vibration and a short beep; the state is also shown on the hub dashboard. The phone retries the microphone automatically and offers a restart button; the socket reconnects with back-off (1 s to 10 s). |
+| Capture stops on a phone (track `ended`/`mute`, page hidden, connection lost) | A full-screen message in red, vibration and a short beep; the state is also shown on the hub dashboard. The phone retries the microphone automatically and offers a restart button; the socket reconnects with back-off (1 s to 10 s). |
 | The screen would sleep | Screen Wake Lock where supported, re-acquired on `visibilitychange`. |
 | TLS certificate missing | The server refuses to start and prints how to create one with mkcert, or how to use the localhost-only HTTP mode. |
 

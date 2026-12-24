@@ -543,3 +543,74 @@ describe('half-duplex gate', () => {
     assert.throws(() => eng.setGateMode('loud'));
   });
 });
+
+describe('ranking by clearness', () => {
+  // two phone models: b's microphone is 10 dB more sensitive, so its noise
+  // floor and everything it hears are 10 dB higher
+  const old = { a: -60, b: -50 };
+
+  function talkNearA(rankBy) {
+    const sel = new MicSelector({ smoothingMs: 0, rankBy });
+    sel.addMic('a');
+    sel.addMic('b');
+    run(sel, 60, () => old);
+    // the talker is at a: 6 dB more speech there, but b still reads louder
+    run(sel, 50, () => ({ a: -30, b: -26 }));
+    return sel.active;
+  }
+
+  test('a less sensitive phone wins when the talker is nearer to it', () => {
+    assert.equal(talkNearA('snr'), 'a');
+    assert.equal(talkNearA('level'), 'b', 'plain loudness picks the wrong phone');
+  });
+
+  test('a phone in a chatty corner loses to a clear one', () => {
+    const sel = new MicSelector({ smoothingMs: 0 });
+    sel.addMic('clear');
+    sel.addMic('chatty');
+    run(sel, 60, () => ({ clear: -65, chatty: -42 }));
+    run(sel, 50, () => ({ clear: -34, chatty: -30 }));
+    assert.equal(sel.active, 'clear');
+  });
+
+  test('talking for a long time does not cost a mic its lead', () => {
+    const sel = settledPair();
+    run(sel, 400, (i) => ({ a: i % 25 < 20 ? -20 : -50, b: i % 25 < 20 ? -26 : -56 })); // 8 s of speech at a
+    assert.equal(sel.active, 'a');
+    assert.equal(sel.switchCount, 1);
+  });
+
+  test('a loud low thump next to a phone does not win', () => {
+    const eng = new SelectorEngine({ sampleRate: SR });
+    eng.addMic('talker');
+    eng.addMic('thump');
+    const r = rng(5);
+    const feed = (blocks, talk, thump) => {
+      const a = new Float32Array(BLOCK);
+      const b = new Float32Array(BLOCK);
+      const out = new Float32Array(BLOCK);
+      for (let k = 0; k < blocks; k++) {
+        for (let i = 0; i < BLOCK; i++) {
+          const t = (k * BLOCK + i) / SR;
+          a[i] = 0.001 * (r() - 0.5) + talk * Math.sin(2 * Math.PI * 1000 * t);
+          b[i] = 0.001 * (r() - 0.5) + thump * Math.sin(2 * Math.PI * 50 * t);
+        }
+        eng.process(new Map([['talker', a], ['thump', b]]), null, out);
+      }
+    };
+    feed(75, 0, 0);
+    feed(50, 0.05, 0.3);
+    assert.equal(eng.active, 'talker');
+  });
+
+  test('the speech band filter is for measuring only: output is untouched', () => {
+    const eng = new SelectorEngine({ sampleRate: SR });
+    eng.addMic('a');
+    const r = rng(9);
+    const x = Float32Array.from({ length: SR * 2 }, (_, i) => (i < SR * 1.2 ? 0.0005 : 0.2) * (r() - 0.5));
+    const out = new Float32Array(x.length);
+    eng.process(new Map([['a', x]]), null, out);
+    assert.equal(eng.active, 'a');
+    assert.deepEqual(out.slice(-BLOCK), x.slice(-BLOCK));
+  });
+});
