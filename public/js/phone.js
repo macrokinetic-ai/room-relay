@@ -104,7 +104,7 @@ async function start() {
     state.speakerEl.playsInline = true;
     state.speakerEl.muted = true;
     state.speakerEl.srcObject = state.ctx.createMediaStreamDestination().stream;
-    state.speakerEl.play().catch(() => {});
+    playSpeaker();
 
     await acquire();
   } catch (err) {
@@ -274,7 +274,7 @@ async function startPeer() {
   pc.ontrack = (ev) => {
     const s = ev.streams[0] || new MediaStream([ev.track]);
     state.speakerEl.srcObject = s;
-    state.speakerEl.play().catch(() => {});
+    playSpeaker();
   };
   pc.onconnectionstatechange = () => {
     if (state.pc !== pc) return;
@@ -329,12 +329,28 @@ function closePeer() {
   render();
 }
 
+/** Start (or restart) the loudspeaker. iOS may refuse without a tap: then ask for one. */
+function playSpeaker() {
+  const el = state.speakerEl;
+  if (!el) return;
+  el.play().then(() => {
+    if (state.needTap) log('speaker-unlocked');
+    state.needTap = false;
+    render();
+  }).catch((err) => {
+    log('speaker-play-refused', { name: err?.name, message: err?.message, muted: el.muted });
+    if (state.speaker && err?.name === 'NotAllowedError') state.needTap = true;
+    render();
+  });
+}
+document.addEventListener('click', () => state.needTap && playSpeaker());
+
 function setSpeaker(on) {
   if (state.speaker !== !!on) log('speaker-role', { on: !!on });
   state.speaker = !!on;
   if (state.speakerEl) {
     state.speakerEl.muted = !state.speaker;
-    if (state.speaker) state.speakerEl.play().catch(() => {});
+    if (state.speaker) playSpeaker();
   }
   updateProcessing();
   render();
@@ -401,7 +417,7 @@ function render() {
   const notes = [];
   if ((w || name === 'connecting') && state.muted) notes.push('This microphone stays muted.');
   if (state.hostNote) notes.push(state.hostNote);
-  if (state.speaker) notes.push('This phone also plays the meeting.');
+  if (state.speaker) notes.push(state.needTap ? 'Tap the screen once to turn the sound on.' : 'This phone also plays the meeting.');
   if (state.wakeNote && !w) notes.push(state.wakeNote);
   setText('notes', notes.join(' '));
 
@@ -547,6 +563,7 @@ async function logStats() {
     connection: state.pc?.connectionState ?? 'none',
     active: state.active,
     speaker: state.speaker,
+    speakerEl: state.speakerEl && { muted: state.speakerEl.muted, paused: state.speakerEl.paused, volume: state.speakerEl.volume, time: round(state.speakerEl.currentTime) },
     wakeLock: !!state.wakeLock,
   };
   state.peakDb = state.lowDb = undefined;
