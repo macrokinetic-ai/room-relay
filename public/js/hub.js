@@ -33,6 +33,10 @@ const hub = {
   mix: null, // final output, after noise suppression
   recording: null,
   recorderNode: null,
+  lost: new Map(), // device -> { name, card } of phones that dropped off and may come back
+  problem: null, // { title, text } shown instead of the normal status
+  heardAt: 0,
+  pausedSent: false,
 };
 
 // ---------- session / QR ----------
@@ -108,18 +112,20 @@ async function startHub() {
   setInterval(logStats, 5000);
   $('start-box').hidden = true;
   $('control-box').hidden = false;
-  setPill('Running', 'ok');
+  $('open-settings').hidden = false;
 
   hub.signal = new SignalClient({ role: 'hub', token: hub.token, name: 'hub' });
   hub.signal.addEventListener('message', (ev) => onSignal(ev.detail));
   hub.signal.addEventListener('down', () => {
     log('socket-down');
-    setPill('Server connection lost - retrying', 'bad');
+    hub.problem = { title: 'Room Relay has stopped', text: 'Trying again by itself. If this stays, start Room Relay again on this computer.' };
   });
   hub.signal.addEventListener('fatal', (ev) => {
     log('socket-refused', ev.detail);
-    setPill(ev.detail.code === 4000 ? 'Another hub page took over' : `Refused: ${ev.detail.reason}`, 'bad');
-    for (const id of [...hub.phones.keys()]) removePhone(id);
+    hub.problem = ev.detail.code === 4000
+      ? { title: 'Open in another window', text: 'This page is not in use any more. Close it.' }
+      : { title: 'Room Relay was restarted', text: 'Reload this page, then scan the new code with each phone.' };
+    for (const id of [...hub.phones.keys()]) removePhone(id, true);
   });
   hub.signal.connect();
   renderLoop();
@@ -171,7 +177,7 @@ function noiseUnavailable(why) {
   setNoise(false);
   $('noise').checked = false;
   $('noise').disabled = true;
-  $('noise-note').textContent = `Noise suppression is not available (${why}). The sound goes through unprocessed.`;
+  $('noise-note').textContent = `Not available (${why}). The sound still goes through.`;
 }
 
 // ---------- test recording ----------
@@ -182,7 +188,7 @@ async function toggleRecording() {
     else await startRecording();
   } catch (err) {
     log('recording-failed', { message: err.message });
-    $('rec-note').textContent = `Test recording failed: ${err.message}`;
+    $('rec-note').textContent = `Could not record the test: ${err.message}`;
   }
   $('rec').disabled = false;
 }
@@ -209,6 +215,8 @@ async function startRecording() {
   hub.recorderNode.port.postMessage({ on: true });
   for (const p of hub.phones.values()) hub.signal.send({ type: 'recording', to: p.id, on: true });
   $('rec').textContent = 'Stop and save';
+  $('rec').classList.add('on');
+  $('rec-flag').hidden = false;
 }
 
 function onRecorded({ start, frames, inputs }) {
@@ -227,7 +235,8 @@ function onRecorded({ start, frames, inputs }) {
     mics: (snap?.mics ?? []).map((m) => ({ ...m, name: hub.phones.get(m.id)?.name ?? m.id })),
   });
   rec.end = start + frames;
-  $('rec-note').textContent = `Recording ${rec.clock()} - every phone shows it. Stops by itself after 15 minutes.`;
+  $('rec-flag').textContent = `Recording a test ${rec.clock()}`;
+  $('rec-note').textContent = 'Every phone shows it. Stops by itself after 15 minutes.';
   if (rec.seconds >= 15 * 60) toggleRecording();
 }
 
@@ -236,7 +245,9 @@ async function stopRecording() {
   hub.recorderNode.port.postMessage({ on: false });
   hub.recording = null;
   for (const p of hub.phones.values()) hub.signal.send({ type: 'recording', to: p.id, on: false });
-  $('rec').textContent = 'Start test recording';
+  $('rec').textContent = 'Record a test';
+  $('rec').classList.remove('on');
+  $('rec-flag').hidden = true;
   const phones = [...hub.phones.values()].map((p) => ({ name: p.name, microphone: safeJson(p.info) }));
   const { name, blob } = await rec.finish({ phones, noiseSuppression: $('noise').checked, browser: navigator.userAgent });
   const saved = await fetch('/api/recording', { method: 'POST', body: blob, headers: { 'Content-Type': 'application/zip' } })
@@ -316,19 +327,19 @@ async function refreshDevices() {
   log('devices', { outputs: outs.map((d) => d.label), inputs: ins.map((d) => d.label) });
   const outSel = $('output-device');
   const prevOut = outSel.value;
-  outSel.replaceChildren(option('', 'System default output'));
+  outSel.replaceChildren(option('', "This computer's normal sound output"));
   outs.filter((d) => d.deviceId !== 'default').forEach((d, i) => outSel.append(option(d.deviceId, d.label || `Output ${i + 1}`)));
   if ([...outSel.options].some((o) => o.value === prevOut)) outSel.value = prevOut;
   if (!('setSinkId' in AudioContext.prototype)) {
     outSel.disabled = true;
     $('sink-note').textContent = 'This browser cannot choose an output device. Use desktop Chrome, or set the system output.';
   } else {
-    $('sink-note').textContent = 'On macOS pick "BlackHole 2ch", then select BlackHole 2ch as the microphone in the meeting app.';
+    $('sink-note').textContent = 'On a Mac choose BlackHole 2ch here, then choose BlackHole 2ch as the microphone in Teams or Meet.';
   }
 
   const farSel = $('far-source');
   const prevFar = farSel.value || 'none';
-  farSel.replaceChildren(option('none', 'None (no gating, no phone speaker)'));
+  farSel.replaceChildren(option('none', 'Not used'));
   ins.filter((d) => d.deviceId !== 'default').forEach((d, i) => farSel.append(option(`dev:${d.deviceId}`, `Input: ${d.label || `Input ${i + 1}`}`)));
   farSel.append(option('tab', 'Browser tab or window audio...'));
   if (testMode) farSel.append(option('test-tone', 'Test tone (test mode)'));
@@ -389,7 +400,7 @@ async function setFarSource(value) {
   } catch (err) {
     log('far-end-failed', { message: err.message });
     $('far-source').value = 'none';
-    alert(`Far-end source not available: ${err.message}`);
+    $('far-note').textContent = `That source is not available: ${err.message}`;
   }
   applySpeaker();
 }
@@ -424,7 +435,7 @@ function testToneStream() {
 function onSignal(msg) {
   switch (msg.type) {
     case 'welcome':
-      setPill('Running', 'ok');
+      hub.problem = null;
       for (const p of msg.phones || []) ensurePhone(p.id, p.name, p);
       break;
     case 'phone-joined':
@@ -444,6 +455,7 @@ function onSignal(msg) {
       p.muted = !!msg.muted;
       p.warning = msg.warning || null;
       p.info = msg.info || null;
+      p.leaving = p.warning === 'stopped';
       hub.node.port.postMessage({ type: 'mute', id: p.id, muted: p.muted });
       refreshSpeakerOptions();
       break;
@@ -461,6 +473,7 @@ function ensurePhone(id, name, extra = {}) {
   if (!p) {
     p = { id, name: name || 'Phone', device: extra.device || null, muted: !!extra.muted, warning: extra.warning || null, pc: null, ready: Promise.resolve(), slot: -1, src: null, el: null, conn: 'joining', transceiver: null, card: null };
     hub.phones.set(id, p);
+    forgetLost(p.device);
     // the chosen speaker phone is back (new connection, same phone)
     if (hub.speakerTarget === 'away' && p.device && p.device === hub.speakerWanted?.device) hub.speakerTarget = id;
     refreshSpeakerOptions();
@@ -500,6 +513,7 @@ function handleOffer(id, sdp) {
     // the phone silences its speaker whenever it reconnects: switch it on again
     if (p.pc === pc) hub.signal.send({ type: 'speaker', to: id, on: hub.speakerTarget === id && !!hub.far.track });
     if (hub.recording) hub.signal.send({ type: 'recording', to: id, on: true });
+    if (hub.pausedSent) hub.signal.send({ type: 'paused', to: id, on: true });
   })();
   p.ready.catch((err) => {
     log('answer-failed', { phone: p.name, message: err?.message });
@@ -556,23 +570,33 @@ function releaseMedia(p) {
   p.conn = 'reconnecting';
 }
 
-function removePhone(id) {
+function removePhone(id, forget = false) {
   const p = hub.phones.get(id);
   if (!p) return;
   log('phone-left', { phone: p.name });
   releaseMedia(p);
   p.card?.remove();
   hub.phones.delete(id);
+  // left without saying so: keep its card, so the host sees which one is missing
+  if (!forget && !p.leaving && p.device) {
+    forgetLost(p.device);
+    hub.lost.set(p.device, { name: p.name, card: null });
+  }
   if (hub.speakerTarget === id) hub.speakerTarget = p.device ? 'away' : 'local';
   refreshSpeakerOptions();
+}
+
+function forgetLost(device) {
+  hub.lost.get(device)?.card?.remove();
+  hub.lost.delete(device);
 }
 
 // ---------- playback endpoint ----------
 function refreshSpeakerOptions() {
   const sel = $('speaker-target');
-  sel.replaceChildren(option('local', 'This computer (meeting app plays the far end)'));
+  sel.replaceChildren(option('local', 'This computer (the meeting app plays it)'));
   for (const p of hub.phones.values()) sel.append(option(p.id, `Phone: ${p.name}`));
-  if (hub.speakerTarget === 'away') sel.append(option('away', `Phone: ${hub.speakerWanted.name} (away - waiting for it to return)`));
+  if (hub.speakerTarget === 'away') sel.append(option('away', `Phone: ${hub.speakerWanted.name} (not connected)`));
   sel.value = hub.speakerTarget;
 }
 
@@ -586,13 +610,7 @@ function applySpeaker() {
 }
 
 // ---------- dashboard ----------
-function setPill(text, cls) {
-  const el = $('engine-state');
-  el.textContent = text;
-  el.className = `pill ${cls || ''}`;
-}
-
-const dbToPct = (db) => Math.max(0, Math.min(100, ((db + 80) / 80) * 100));
+const dbToPct = (db) => Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
 
 function analyserDb(an, buf) {
   an.getFloatTimeDomainData(buf);
@@ -614,60 +632,139 @@ function renderLoop() {
   requestAnimationFrame(tick);
 }
 
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+// what a phone reports about itself -> what the host can do
+const PHONE_PROBLEMS = {
+  'mic-ended': 'Tap Start microphone on this phone.',
+  'mic-interrupted': 'A call or another app is using it.',
+  'page-hidden': 'Open the page on this phone again.',
+  'no free slot': 'Too many phones.',
+};
+
+/** One word for a phone, and a short line under it. */
+function phoneState(p, snap) {
+  if (p.conn !== 'connected') {
+    return ['connecting', 'new', 'joining'].includes(p.conn) ? ['connecting', 'Connecting', ''] : ['lost', 'Lost', 'Waiting for it to come back.'];
+  }
+  if (PHONE_PROBLEMS[p.warning]) return ['stopped', 'Stopped', PHONE_PROBLEMS[p.warning]];
+  const speaker = hub.speakerTarget === p.id && hub.far.track ? 'Plays the meeting too.' : '';
+  if (p.muted) return ['muted', 'Muted', speaker || 'Muted on the phone.'];
+  if (snap?.gated) return ['paused', 'Paused', speaker];
+  if (snap?.active === p.id) return ['live', 'Live', speaker ? 'Selected. Plays the meeting too.' : 'Selected microphone'];
+  return ['ready', 'Ready', speaker];
+}
+
+/** The big sentence at the top, and the smaller one under it. */
+function roomStatus(states, snap) {
+  if (hub.problem) return { bad: true, ...hub.problem };
+  if (hub.ctx.state !== 'running') return { bad: true, title: 'Sound is not reaching the meeting', text: 'Click anywhere on this page to start the sound again.' };
+  const is = (...names) => states.filter((s) => names.includes(s.state));
+  if (!states.length) return { title: 'No phones connected', text: 'Scan the code to add a phone.' };
+  const working = is('live', 'ready', 'paused');
+  const lost = is('lost').map((s) => `${s.name} is not connected.`);
+  const other = [...lost, ...is('stopped').map((s) => `${s.name} has stopped.`), ...is('muted').map((s) => `${s.name} is muted.`)].join(' ');
+  if (!working.length) {
+    if (is('connecting').length) return { title: 'Connecting', text: other };
+    if (is('muted').length) return { title: states.length > 1 ? 'All microphones muted' : 'Microphone muted', text: 'Unmute a phone to continue.' };
+    if (is('stopped').length) return { bad: true, title: 'No microphone working', text: other };
+    return { bad: true, title: 'No microphones connected', text: 'Waiting for phones to come back.' };
+  }
+  if (snap?.gated) return { title: 'Microphones paused', text: 'People in the meeting are speaking.' };
+  const live = is('live')[0];
+  if (live && snap.mics.find((m) => m.id === live.id)?.speech) hub.heardAt = performance.now();
+  if (live && performance.now() - hub.heardAt < 1500) return { title: `Hearing: ${live.name}`, text: other };
+  return { title: 'Listening for speech', text: other };
+}
+
+function makeCard(name, onRemove) {
+  const card = $('phone-tpl').content.firstElementChild.cloneNode(true);
+  card.querySelector('.name').textContent = name;
+  card.querySelector('.remove').addEventListener('click', onRemove);
+  // cards stay in name order, so they never move while people talk
+  const list = $('phones');
+  const after = [...list.children].find((el) => el.querySelector('.name').textContent.localeCompare(name, undefined, { numeric: true }) > 0);
+  list.insertBefore(card, after ?? null);
+  return card;
+}
+
+function drawCard(card, name, [state, word, detail], pct) {
+  if (card.dataset.state !== state) card.dataset.state = state;
+  setText(card.querySelector('.name'), name);
+  setText(card.querySelector('.word'), word);
+  setText(card.querySelector('.detail'), detail);
+  card.querySelector('.meter-fill').style.width = `${pct}%`;
+}
+
 function render(outDb, farDb) {
   const snap = hub.snapshot;
   $('out-meter').style.width = `${dbToPct(outDb)}%`;
   $('far-meter').style.width = `${dbToPct(farDb)}%`;
-  const active = snap?.active ? hub.phones.get(snap.active) : null;
-  $('active-name').textContent = active ? active.name : '-';
-  const gate = $('gate-state');
-  if (snap) {
-    let text = 'Open';
-    let cls = 'ok';
-    if (snap.duplex === 'headphones') text = 'Open (never muted)';
-    else if (snap.gateMode === 'open') text = 'Open (forced)';
-    else if (snap.gateMode === 'gated') { text = 'Gated (forced)'; cls = 'bad'; }
-    else if (snap.gated) { text = 'Gated - far end talking'; cls = 'warn'; }
-    gate.textContent = text;
-    gate.className = `v chip ${cls}`;
-  }
-  $('phone-count').textContent = String(hub.phones.size);
-  $('no-phones').hidden = hub.phones.size > 0;
   $('override-box').disabled = snap?.duplex === 'headphones';
 
-  const micById = new Map((snap?.mics || []).map((m) => [m.id, m]));
-  const list = $('phones');
-  for (const p of hub.phones.values()) {
-    if (!p.card) {
-      p.card = $('phone-tpl').content.firstElementChild.cloneNode(true);
-      p.card.querySelector('.remove').addEventListener('click', () => hub.signal.send({ type: 'kick', to: p.id }));
-      // keep the cards in name order
-      const after = [...list.children].find((el) => el.querySelector('.name').textContent.localeCompare(p.name) > 0);
-      list.insertBefore(p.card, after ?? null);
-    }
-    const c = p.card;
-    const m = micById.get(p.id);
-    c.querySelector('.name').textContent = p.name;
-    c.classList.toggle('is-active', snap?.active === p.id);
-    c.classList.toggle('is-speaker', hub.speakerTarget === p.id && !!hub.far.track);
-    const conn = c.querySelector('.conn');
-    conn.textContent = p.conn;
-    conn.className = `conn chip ${p.conn === 'connected' ? 'ok' : 'warn'}`;
-    const mute = c.querySelector('.mute-state');
-    mute.textContent = p.muted ? 'muted' : 'mic on';
-    mute.className = `mute-state chip ${p.muted ? 'bad' : 'ok'}`;
-    c.querySelector('.speech').classList.toggle('on', !!m?.speech);
-    const warn = c.querySelector('.warning-chip');
-    warn.textContent = p.warning || '';
-    warn.hidden = !p.warning;
-    c.querySelector('.level .meter-fill').style.width = `${m ? dbToPct(m.smoothedDb) : 0}%`;
-    c.querySelector('.floor-mark').style.left = `${m ? dbToPct(m.floorDb) : 0}%`;
-    c.querySelector('.db').textContent = m ? `${m.smoothedDb.toFixed(0)} dBFS, floor ${m.floorDb.toFixed(0)}` : 'no audio yet';
+  // the phones cannot know by themselves that the room is paused
+  if (!!snap?.gated !== hub.pausedSent) {
+    hub.pausedSent = !!snap?.gated;
+    for (const p of hub.phones.values()) hub.signal.send({ type: 'paused', to: p.id, on: hub.pausedSent });
   }
+
+  const micById = new Map((snap?.mics || []).map((m) => [m.id, m]));
+  const states = [];
+  const tech = [];
+  for (const p of hub.phones.values()) {
+    const s = phoneState(p, snap);
+    const m = micById.get(p.id);
+    const heard = m && ['live', 'ready', 'paused'].includes(s[0]);
+    p.card ??= makeCard(p.name, () => {
+      p.leaving = true;
+      hub.signal.send({ type: 'kick', to: p.id });
+    });
+    drawCard(p.card, p.name, s, heard ? dbToPct(m.smoothedDb) : 0);
+    states.push({ id: p.id, name: p.name, state: s[0] });
+    tech.push(`${p.name}: ${p.conn}, ${m ? `sound ${m.smoothedDb.toFixed(0)} dB, room noise ${m.floorDb.toFixed(0)} dB` : 'no sound yet'}`);
+  }
+  for (const [device, l] of hub.lost) {
+    l.card ??= makeCard(l.name, () => forgetLost(device));
+    drawCard(l.card, l.name, ['lost', 'Lost', 'Waiting for it to come back.'], 0);
+    states.push({ name: l.name, state: 'lost' });
+  }
+  $('phones').hidden = !states.length;
+  $('no-phones').hidden = states.length > 0;
+  if ($('settings').open) setText($('tech'), tech.join(' | ') || 'No phones');
+
+  const { title, text, bad } = roomStatus(states, snap);
+  if ($('status').textContent !== title) log('status', { title, text });
+  setText($('status'), title);
+  setText($('status-note'), text);
+  $('status').classList.toggle('bad', !!bad);
+
+  const out = $('output-device');
+  const direct = !out.value;
+  setText($('out-note'), direct ? 'Not going to a meeting yet. Choose where to send it in Sound settings.' : `Going to ${out.selectedOptions[0].textContent}. Choose the same name as the microphone in Teams or Meet.`);
 }
 
 // ---------- controls ----------
+function showJoin(on) {
+  $('join').hidden = !on;
+  $('show-join').hidden = on;
+  $('hub-main').classList.toggle('no-join', !on);
+}
+
 $('start').addEventListener('click', startHub);
+$('open-settings').addEventListener('click', () => $('settings').showModal());
+$('close-settings').addEventListener('click', () => $('settings').close());
+$('hide-join').addEventListener('click', () => showJoin(false));
+$('show-join').addEventListener('click', () => showJoin(true));
+$('copy-link').addEventListener('click', async () => {
+  const ok = await navigator.clipboard.writeText($('join-url').textContent).then(() => true, () => false);
+  $('copy-link').textContent = ok ? 'Copied' : 'Could not copy';
+  setTimeout(() => ($('copy-link').textContent = 'Copy link'), 2000);
+});
+document.addEventListener('click', () => {
+  if (hub.started && hub.ctx.state !== 'running') hub.ctx.resume();
+});
 $('output-device').addEventListener('change', (e) => setOutputDevice(e.target.value));
 $('far-source').addEventListener('change', (e) => setFarSource(e.target.value));
 $('speaker-target').addEventListener('change', (e) => {
@@ -790,5 +887,8 @@ loadSession()
     if (testMode) startHub();
   })
   .catch((err) => {
-    setPill(`Session error: ${err.message}`, 'bad');
+    $('status').textContent = 'Room Relay is not running';
+    $('status').classList.add('bad');
+    $('status-note').textContent = `Start it again on this computer, then reload this page. (${err.message})`;
+    $('start').disabled = true;
   });

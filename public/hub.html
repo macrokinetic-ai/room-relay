@@ -3,108 +3,110 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark light">
-  <title>room-relay hub</title>
+  <title>Room Relay</title>
   <script src="/js/log.js"></script>
+  <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="/css/app.css">
 </head>
-<body class="hub">
-  <header class="hub-bar">
-    <div class="brand">room-relay <span class="muted">hub</span></div>
-    <div class="status-strip">
-      <span class="stat"><span class="k">Active mic</span><span id="active-name" class="v">-</span></span>
-      <span class="stat"><span class="k">Mics</span><span id="gate-state" class="v chip">-</span></span>
-      <span class="stat"><span class="k">Phones</span><span id="phone-count" class="v">0</span></span>
-      <span id="engine-state" class="pill">Not started</span>
-    </div>
-  </header>
+<body>
+  <div class="hub">
+    <header>
+      <div class="top">
+        <span class="brand">Room Relay</span>
+        <span id="rec-flag" class="rec-flag" role="status" hidden>Recording a test</span>
+        <button id="show-join" type="button" hidden>Add a phone</button>
+        <button id="open-settings" type="button" hidden>Sound settings</button>
+      </div>
+      <h1 id="status" class="status" aria-live="polite">Ready to start</h1>
+      <p id="status-note" class="status-note"></p>
+    </header>
 
-  <div id="http-warning" class="banner" hidden>
-    HTTP test mode: bound to 127.0.0.1, phones cannot join. Use HTTPS with a local certificate for real phones.
+    <div id="http-warning" class="banner" hidden>
+      Test mode without HTTPS: phones cannot join. Run "npm run certs" and start again to use real phones.
+    </div>
+
+    <main id="hub-main" class="hub-main">
+      <div>
+        <section id="start-box" class="panel start-panel">
+          <p>Chrome will ask to use the microphone once. That is only so it can show the names of your sound devices. This computer's own microphone is not used.</p>
+          <button id="start" type="button">Start</button>
+          <p id="start-error" class="error" hidden></p>
+        </section>
+        <section id="no-phones" class="panel empty-panel" hidden>
+          <h2>Add your first phone</h2>
+          <ol>
+            <li>Put the phone on the same Wi-Fi. Point its camera at the code and open the link.</li>
+            <li>Type where the phone will stand, for example Table 1.</li>
+            <li>Tap <strong>Start microphone</strong> and leave the page open.</li>
+          </ol>
+        </section>
+        <ul id="phones" class="phones" hidden></ul>
+      </div>
+      <aside id="join" class="panel join">
+        <h2>Add a phone</h2>
+        <div id="qr" class="qr" role="img" aria-label="QR code with the link for phones"></div>
+        <p class="muted">Scan with the phone's camera.</p>
+        <div class="join-buttons"><button id="copy-link" type="button">Copy link</button><button id="hide-join" type="button">Hide</button></div>
+      </aside>
+    </main>
+
+    <section id="control-box" class="panel strip" hidden>
+      <div>
+        <p class="label">Sound to meeting</p>
+        <div class="meter big"><div id="out-meter" class="meter-fill"></div></div>
+        <p id="out-note" class="note"></p>
+      </div>
+      <div class="col">
+        <label class="switch"><input type="checkbox" role="switch" id="noise" checked><span class="label">Noise removal</span></label>
+        <p id="noise-note" class="note">Takes out fans and air conditioning, not other people talking.</p>
+      </div>
+      <div class="col">
+        <button id="rec" type="button">Record a test</button>
+        <p id="rec-note" class="note">Saved on this computer only. Every phone shows it.</p>
+      </div>
+    </section>
   </div>
 
-  <main class="hub-grid">
-    <section class="card join">
-      <h2>Join</h2>
-      <div id="qr" class="qr" aria-label="QR code with the join link"></div>
-      <p class="small">Scan with each phone's camera, open the link, allow the microphone.</p>
-      <code id="join-url" class="join-url"></code>
-    </section>
-
-    <section class="card controls">
-      <h2>Audio</h2>
-      <div id="start-box">
-        <p class="small">Starting asks for microphone permission once so the browser can list audio devices by name. Nothing is recorded.</p>
-        <button id="start" class="primary big" type="button">Start hub</button>
-        <p id="start-error" class="error" hidden></p>
-      </div>
-      <div id="control-box" hidden>
-        <label class="field">
-          <span>Output (what the meeting app uses as its microphone)</span>
-          <select id="output-device"></select>
-        </label>
-        <p id="sink-note" class="small muted"></p>
-        <label class="field">
-          <span>Far-end audio (for half-duplex gating and the phone speaker)</span>
-          <select id="far-source"></select>
-        </label>
-        <label class="field check">
-          <input type="checkbox" id="noise" checked>
-          <span>Noise suppression (fans, air conditioning, hum)</span>
-        </label>
-        <p id="noise-note" class="small muted">It cannot remove other people talking. Put phones closer to the talkers for that.</p>
-        <fieldset class="seg">
-          <legend>Mode</legend>
-          <label><input type="radio" name="duplex" value="half" checked> Half-duplex (mics muted while the far end talks)</label>
-          <label><input type="radio" name="duplex" value="headphones"> Never muted (headphones, or one phone as both mic and speaker)</label>
-        </fieldset>
-        <fieldset class="seg" id="override-box">
-          <legend>Mic gate</legend>
-          <label><input type="radio" name="gate" value="auto" checked> Auto</label>
-          <label><input type="radio" name="gate" value="open"> Force open</label>
-          <label><input type="radio" name="gate" value="gated"> Force gated</label>
-        </fieldset>
-        <label class="field">
-          <span>Playback endpoint (one only)</span>
-          <select id="speaker-target"></select>
-        </label>
-        <fieldset class="seg">
-          <legend>Test recording</legend>
-          <button id="rec" type="button">Start test recording</button>
-          <p id="rec-note" class="small muted">Saves every phone, the chosen mic and the final sound as separate files, on this computer only. Every phone shows that it is recording.</p>
-        </fieldset>
-        <div class="meters">
-          <div class="meter-row"><span>Output</span><div class="meter"><div id="out-meter" class="meter-fill"></div></div></div>
-          <div class="meter-row"><span>Far end</span><div class="meter"><div id="far-meter" class="meter-fill far"></div></div></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="card phones-card">
-      <h2>Phones</h2>
-      <p id="no-phones" class="small muted">No phones connected yet.</p>
-      <ul id="phones" class="phones"></ul>
-    </section>
-  </main>
-
-  <footer class="hub-foot small muted">
-    Local network only. Nothing is recorded unless you start a test recording. No analytics.
-  </footer>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="dialog-head"><h2 id="settings-title">Sound settings</h2><button id="close-settings" type="button">Done</button></div>
+    <label class="field">
+      <span>Send the room's sound to</span>
+      <select id="output-device"></select>
+      <p id="sink-note" class="muted"></p>
+    </label>
+    <label class="field">
+      <span>Listen to the people online from</span>
+      <select id="far-source"></select>
+      <p id="far-note" class="muted">Needed only to pause the microphones while they talk, or to play them on a phone.</p>
+    </label>
+    <div class="field"><span>Their sound level</span><div class="meter small"><div id="far-meter" class="meter-fill"></div></div></div>
+    <label class="field">
+      <span>Play the people online on</span>
+      <select id="speaker-target"></select>
+    </label>
+    <fieldset>
+      <legend>While the people online talk</legend>
+      <label><input type="radio" name="duplex" value="half" checked> Pause the room microphones (stops echo)</label>
+      <label><input type="radio" name="duplex" value="headphones"> Never pause (headphones, or one phone as both microphone and speaker)</label>
+    </fieldset>
+    <fieldset id="override-box">
+      <legend>Pause now</legend>
+      <label><input type="radio" name="gate" value="auto" checked> Automatic</label>
+      <label><input type="radio" name="gate" value="open"> Keep the microphones on</label>
+      <label><input type="radio" name="gate" value="gated"> Keep them paused</label>
+    </fieldset>
+    <div class="field"><span>Link for phones</span><code id="join-url"></code></div>
+    <div class="field tech"><span>Phone details</span><ul id="tech" class="muted"></ul></div>
+  </dialog>
 
   <template id="phone-tpl">
     <li class="phone-card">
-      <div class="row">
-        <span class="name"></span>
-        <span class="badges"><span class="badge active-badge">ACTIVE</span><span class="badge spk-badge">SPEAKER</span></span>
-      </div>
-      <div class="row small">
-        <span class="conn chip"></span>
-        <span class="mute-state chip"></span>
-        <span class="speech chip">speech</span>
-        <span class="warning-chip chip bad"></span>
-      </div>
-      <div class="meter level"><div class="meter-fill"></div><div class="floor-mark"></div></div>
-      <div class="row small muted"><span class="db"></span><button class="link remove" type="button">Remove</button></div>
+      <span class="name"></span>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7"/><path class="slash" d="M4 4l16 16"/></svg>
+      <span class="word"></span>
+      <span class="detail"></span>
+      <div class="meter"><div class="meter-fill"></div></div>
+      <button class="quiet remove" type="button">Remove</button>
     </li>
   </template>
 

@@ -92,16 +92,16 @@ macOS may ask whether Node may accept incoming network connections: allow it,
 or the phones cannot reach the laptop.
 
 Open **https://localhost:8443/hub** in Chrome on the laptop (the hub page only
-works on the machine running the server), click **Start hub** and allow the
+works on the machine running the server), click **Start** and allow the
 one-time microphone prompt (it lets Chrome list audio devices by name; the
 probe track is stopped at once).
 
-* **Output:** choose **BlackHole 2ch**.
+* In **Sound settings**, **Send the room's sound to:** choose **BlackHole 2ch**.
 * In the meeting app's audio settings, choose **BlackHole 2ch** as the
   microphone.
 
-Scan the QR code with each phone, open the link, tap **Allow microphone and
-join**. Keep each phone's page open, in front and unlocked.
+Scan the QR code with each phone, open the link, tap **Start
+microphone**. Keep each phone's page open, in front and unlocked.
 
 ## 5. Getting the far-end audio into the hub
 
@@ -114,13 +114,13 @@ the speaker. Pick one of these set-ups:
    **Create Multi-Output Device**, tick the laptop's speakers (or the room
    speaker) **and BlackHole 16ch**. Tick *Drift Correction* for BlackHole.
 2. In the meeting app, set the speaker to this Multi-Output Device.
-3. On the hub: **Far-end audio** = `Input: BlackHole 16ch`,
-   **Mode** = Half-duplex, **Playback endpoint** = This computer.
+3. On the hub: **Listen to the people online from** = `Input: BlackHole 16ch`,
+   **While the people online talk** = Pause the room microphones, **Play the people online on** = This computer.
 
 **B. One phone as the speaker.**
 1. In the meeting app, set the speaker to **BlackHole 16ch**.
-2. On the hub: **Far-end audio** = `Input: BlackHole 16ch`,
-   **Playback endpoint** = the phone you want to play it. Only that phone plays
+2. On the hub: **Listen to the people online from** = `Input: BlackHole 16ch`,
+   **Play the people online on** = the phone you want to play it. Only that phone plays
    the far end; it should sit away from the other phones. If it is your only
    phone, follow [iphone.md](iphone.md) instead.
 
@@ -130,13 +130,13 @@ the far-end source and share the meeting tab with *Share tab audio* ticked.
 
 **D. Headphones.** If nobody in the room listens on a loudspeaker (for example
 one person on headphones while the room is only recorded), choose
-**Mode = Never muted**: no gating at all. This is the clean baseline.
+**Never pause**: no gating at all. This is the clean baseline.
 
 Limits: gating is half-duplex. While the far end talks the room is muted, so
 people in the room cannot interrupt. There is no acoustic echo cancellation
 in v0.1.0. If the far-end reference is silent or missing (wrong device,
 meeting app speaker changed), nothing is gated: watch the **Far end** meter on
-the hub. Use **Force gated** / **Force open** to override.
+the hub. Use **Keep them paused** / **Keep the microphones on** to override.
 
 ## Troubleshooting
 
@@ -146,6 +146,6 @@ the hub. Use **Force gated** / **Force open** to override.
 | The phone says the connection is not private | The phone does not trust the mkcert CA (step 3), or the certificate does not include the address in the QR link: run `npm run certs` again. |
 | "Microphone permission was refused" | Allow the microphone for this site in the phone browser's site settings, then rejoin. |
 | Phone stays on "Connecting" | Client isolation on the Wi-Fi, or the macOS firewall is blocking Node. |
-| The meeting app hears nothing | Hub output must be BlackHole 2ch and the meeting app's microphone must be BlackHole 2ch. Check the hub's **Output** meter. |
+| The meeting app hears nothing | **Send the room's sound to** must be BlackHole 2ch and the meeting app's microphone must be BlackHole 2ch. Check the hub's **Sound to meeting** meter. |
 | The room hears an echo / feedback | The same BlackHole device is used for hub output and far-end source, or the hub output is set to the laptop speakers. |
 | A phone's microphone stops when its screen locks | Expected on iOS and many Android phones: keep the page in front and the screen on (the page asks for a screen wake lock). |

@@ -42,25 +42,25 @@ Use a phone kept for this job. Remove the profile when you stop using it.
 ## For each meeting
 
 1. On the Mac run `npm start`, open **https://localhost:8443/hub** in Chrome
-   and click **Start hub**.
+   and click **Start**.
 2. Scan the QR code with the iPhone camera, open the link in Safari and tap
-   **Allow microphone and join**. Leave the page open and the phone charging.
-3. On the hub choose:
+   **Start microphone**. Leave the page open and the phone charging.
+3. On the hub open **Sound settings** and choose:
 
    | Setting | Choose |
    | --- | --- |
-   | Output | BlackHole 2ch |
-   | Far-end audio | Input: BlackHole 16ch |
-   | Mode | Never muted |
-   | Playback endpoint | Phone: (your iPhone) |
+   | Send the room's sound to | BlackHole 2ch |
+   | Listen to the people online from | Input: BlackHole 16ch |
+   | While the people online talk | Never pause |
+   | Play the people online on | Phone: (your iPhone) |
 4. In Teams, Meet or another meeting app: **microphone = BlackHole 2ch**,
    **speaker = BlackHole 16ch**.
 
-*Never muted* relies on the iPhone's own echo cancellation, so both sides can
-talk at the same time. If the remote side hears itself, change **Mode** to
-**Half-duplex**: the room is then muted while they talk.
+*Never pause* relies on the iPhone's own echo cancellation, so both sides can
+talk at the same time. If the remote side hears itself, choose
+**Pause the room microphones**: the room is then muted while they talk.
 
-If you add more phones, use Half-duplex: the other phones cannot cancel sound
+If you add more phones, use **Pause the room microphones**: the other phones cannot cancel sound
 that the first one plays.
 
 ## Check it before a real meeting

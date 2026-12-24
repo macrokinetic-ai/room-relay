@@ -85,14 +85,15 @@ async function main() {
   const raw = await phones[SPEAKER].evaluate(() => window.__phone.processing);
   results.push({ name: 'a microphone-only phone sends plain sound', pass: raw === false, detail: `voice processing: ${raw}` });
 
-  await hub.check('input[name=duplex][value=headphones]'); // the setting for one phone doing both jobs
+  // the setting for one phone doing both jobs
+  await inSettings(hub, () => hub.check('input[name=duplex][value=headphones]'));
   await hub.click('#rec');
   await sleep(1000);
   const banner = await Promise.all(Object.values(phones).map((p) => p.evaluate(() => window.__phone.recordingShown)));
   results.push({ name: 'every phone shows that a test recording is running', pass: banner.every(Boolean), detail: String(banner) });
 
   await hub.evaluate(() => window.__rr.farEndTone(true));
-  await hub.selectOption('#speaker-target', { label: `Phone: ${SPEAKER}` });
+  await inSettings(hub, () => hub.selectOption('#speaker-target', { label: `Phone: ${SPEAKER}` }));
   await heard('the chosen phone plays the far end');
 
   await sleep(1800);
@@ -142,7 +143,7 @@ async function main() {
     detail: `${lines.length} lines; missing: ${JSON.stringify(missing)}; errors: ${JSON.stringify(errors).slice(0, 600)}; code leaked: ${logText.includes(secret)}`,
   });
 
-  await hub.selectOption('#speaker-target', 'local');
+  await inSettings(hub, () => hub.selectOption('#speaker-target', 'local'));
   await sleep(1000);
   const off = await phones[SPEAKER].evaluate(() => window.__phone.playback());
   results.push({ name: 'the phone goes quiet when it is no longer the speaker', pass: !off.audible, detail: JSON.stringify(off) });
@@ -176,6 +177,12 @@ function peakDb(wav) {
   let p = 0;
   for (let i = 44; i + 1 < wav.length; i += 2) p = Math.max(p, Math.abs(wav.readInt16LE(i)));
   return 20 * Math.log10(p / 32768 + 1e-6);
+}
+
+async function inSettings(hub, change) {
+  await hub.click('#open-settings');
+  await change();
+  await hub.click('#close-settings');
 }
 
 async function join(page, name) {

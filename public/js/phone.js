@@ -11,30 +11,24 @@ const rawAudio = params.get('proc') === 'off'; // disable browser audio processi
 const testMode = params.get('test') === '1';
 const $ = (id) => document.getElementById(id);
 
+// Problems, most serious first. `state` picks the icon and colour, `button`
+// what the big button does (default: mute).
 const WARNINGS = {
-  'mic-ended': {
-    title: 'Microphone stopped',
-    text: 'The browser stopped the microphone. Tap below to restart it.',
-    action: true,
-  },
-  'mic-interrupted': {
-    title: 'Microphone interrupted',
-    text: 'Another app or a call has taken the microphone. It will resume when the system releases it.',
-  },
-  'page-hidden': {
-    title: 'Page in the background',
-    text: 'Bring this page back to the front and keep the screen on, or the microphone stops.',
-  },
-  'conn-lost': {
-    title: 'Connection lost',
-    text: 'Lost the connection to the hub. Reconnecting automatically...',
-  },
-  'no-hub': {
-    title: 'Hub not running',
-    text: 'Waiting for the hub page to be opened on the computer...',
-    quiet: true,
-  },
+  'mic-ended': { state: 'stopped', word: 'Microphone stopped', text: 'This phone is no longer listening.', button: 'restart' },
+  'mic-interrupted': { state: 'stopped', word: 'Microphone interrupted', text: 'Another app or a call is using it. It comes back when that ends.' },
+  'page-hidden': { state: 'stopped', word: 'Page in the background', text: 'Keep this page in front, or the microphone stops.' },
+  'conn-lost': { state: 'lost', word: 'Not connected', text: 'Trying again by itself...', button: 'retry' },
+  'no-hub': { state: 'waiting', word: 'Waiting for the computer', text: 'Open Room Relay on the computer and press Start.', quiet: true },
 };
+const STATES = {
+  connecting: { word: 'Connecting', text: "Connecting to the room's computer.", long: true },
+  muted: { word: 'Muted', text: 'This microphone is off.' },
+  paused: { word: 'Paused', text: 'People in the meeting are speaking.' },
+  live: { word: 'Live', text: 'Sending sound to the meeting.' },
+  ready: { word: 'Ready', text: 'Waiting for someone to speak.' },
+};
+const BUTTONS = { mute: 'Mute', unmute: 'Unmute', restart: 'Start microphone', retry: 'Try again' };
+const RING = 553; // length of the ring's circle
 
 const state = {
   stream: null,
@@ -52,15 +46,29 @@ const state = {
   captureStartMs: null,
   speaker: false,
   active: false,
+  paused: false, // the computer holds every microphone while the far end talks
+  connected: false,
+  lostAt: null,
+  button: 'mute',
+  wakeNote: '',
   stopped: false,
   speakerEl: null,
   processing: false, // browser echo cancellation / noise suppression in use
   processingTimer: null,
 };
 
+// ---------- screen height ----------
+// iOS 15 has no dvh, and its 100vh is taller than what Safari's bars leave free.
+function fitHeight() {
+  document.documentElement.style.setProperty('--visible-height', `${window.innerHeight}px`);
+}
+fitHeight();
+window.addEventListener('resize', fitHeight);
+
 // ---------- consent ----------
 const savedName = safeGet('room-relay-name');
-$('name').value = params.get('name') || savedName || '';
+$('name').value = (params.get('name') || savedName || '').slice(0, 24);
+$('lock-tip').hidden = 'wakeLock' in navigator; // iPhones before iOS 16.4 cannot be kept awake by a page
 if (!token) {
   $('no-token').hidden = false;
   $('start').disabled = true;
@@ -68,14 +76,18 @@ if (!token) {
 
 $('start').addEventListener('click', start);
 $('rejoin').addEventListener('click', () => location.reload());
-$('stop').addEventListener('click', () => stop('Stopped', 'The microphone is off. Nothing was recorded.'));
-$('mute').addEventListener('click', () => setMuted(!state.muted));
-$('warning-action').addEventListener('click', () => reacquire(true));
+$('stop').addEventListener('click', () => stop('Microphone off', 'This phone is not listening any more.'));
+$('mute').addEventListener('click', onMainButton);
 
 async function start() {
+  const name = $('name').value.trim();
+  if (!name) {
+    showStartError('Enter a name for this microphone, for example Table 1.');
+    $('name').focus();
+    return;
+  }
   $('start').disabled = true;
   $('consent-error').hidden = true;
-  const name = ($('name').value || '').trim() || 'Phone';
   safeSet('room-relay-name', name);
   window.rrLogWho?.(name, deviceId());
   log('join-tapped', { name });
@@ -98,12 +110,10 @@ async function start() {
   } catch (err) {
     log('start-failed', { name: err?.name, message: err?.message });
     $('start').disabled = false;
-    const e = $('consent-error');
-    e.textContent =
-      err && err.name === 'NotAllowedError'
-        ? 'Microphone permission was refused. Allow it in the browser settings for this site and try again.'
-        : `Could not start the microphone: ${err && err.message ? err.message : err}`;
-    e.hidden = false;
+    $('start').textContent = 'Try again';
+    showStartError(err?.name === 'NotAllowedError'
+      ? 'Microphone access is blocked. Tap "aA" next to the address, choose Website Settings, allow Microphone, then try again.'
+      : `Could not start the microphone: ${err?.message ?? err}`);
     return;
   }
 
@@ -112,26 +122,32 @@ async function start() {
   $('phone-name').textContent = name;
   requestWakeLock();
   meterLoop();
+  render();
+  setInterval(render, 1000);
   setInterval(logStats, 5000);
 
   state.signal = new SignalClient({ role: 'phone', token, name, device: deviceId() });
   state.signal.addEventListener('message', (ev) => onSignal(ev.detail));
   state.signal.addEventListener('down', () => {
     log('socket-down');
-    setConn('Reconnecting', 'bad');
     closePeer();
     addWarning('conn-lost');
   });
   state.signal.addEventListener('fatal', (ev) => {
     log('socket-refused', ev.detail);
     closePeer();
-    const why = ev.detail.code === 4001 ? 'The session code is no longer valid. Scan the QR code on the hub again.'
-      : ev.detail.code === 4000 ? 'This phone joined again in another page or tab.'
-      : ev.detail.code === 4004 ? 'The hub removed this phone.'
-      : `The hub refused the connection (${ev.detail.reason}).`;
-    stop('Disconnected', why);
+    const why = ev.detail.code === 4001 ? 'The code has changed. Scan the code on the computer again.'
+      : ev.detail.code === 4000 ? 'This phone joined again in another tab.'
+      : ev.detail.code === 4004 ? 'This phone was removed on the computer.'
+      : `The computer refused the connection (${ev.detail.reason}).`;
+    stop('Microphone off', why);
   });
   state.signal.connect();
+}
+
+function showStartError(text) {
+  $('consent-error').textContent = text;
+  $('consent-error').hidden = false;
 }
 
 async function acquire() {
@@ -188,9 +204,11 @@ async function reacquire(fromUser) {
   try {
     if (state.ctx.state !== 'running') await state.ctx.resume();
     await acquire();
+    state.restartFailed = false;
     clearWarning('mic-ended');
   } catch {
-    if (fromUser) $('warning-text').textContent = 'Could not restart the microphone. Reload the page.';
+    if (fromUser) state.restartFailed = true;
+    render();
   }
 }
 
@@ -198,7 +216,6 @@ async function reacquire(fromUser) {
 function onSignal(msg) {
   switch (msg.type) {
     case 'welcome':
-      setConn(msg.hub ? 'Connecting' : 'Waiting for hub', msg.hub ? 'warn' : 'bad');
       clearWarning('conn-lost');
       if (!msg.hub) addWarning('no-hub');
       sendState();
@@ -209,7 +226,6 @@ function onSignal(msg) {
       break;
     case 'hub-gone':
       closePeer();
-      setConn('Waiting for hub', 'bad');
       addWarning('no-hub');
       break;
     case 'answer':
@@ -229,8 +245,11 @@ function onSignal(msg) {
       break;
     case 'active':
       state.active = !!msg.on;
-      $('live-badge').hidden = !state.active;
-      document.body.classList.toggle('is-active', state.active);
+      render();
+      break;
+    case 'paused':
+      state.paused = !!msg.on;
+      render();
       break;
     default:
       break;
@@ -259,10 +278,10 @@ async function startPeer() {
     log('connection', { state: cs });
     clearTimeout(state.disconnectTimer);
     if (cs === 'connected') {
-      setConn('Connected', 'ok');
+      state.connected = true;
       clearWarning('conn-lost');
+      render();
     } else if (cs === 'disconnected') {
-      setConn('Unstable', 'warn');
       state.disconnectTimer = setTimeout(() => {
         if (state.pc === pc && pc.connectionState !== 'connected') {
           addWarning('conn-lost');
@@ -301,8 +320,9 @@ function closePeer() {
   }
   setSpeaker(false);
   state.active = false;
-  $('live-badge').hidden = true;
-  document.body.classList.remove('is-active');
+  state.paused = false;
+  state.connected = false;
+  render();
 }
 
 function setSpeaker(on) {
@@ -313,7 +333,7 @@ function setSpeaker(on) {
     if (state.speaker) state.speakerEl.play().catch(() => {});
   }
   updateProcessing();
-  $('speaker-state').textContent = state.speaker ? 'On - playing the far end' : 'Off';
+  render();
 }
 
 function sendState() {
@@ -321,7 +341,7 @@ function sendState() {
     type: 'state',
     name: $('phone-name').textContent,
     muted: state.muted,
-    warning: topWarning(),
+    warning: state.stopped ? 'stopped' : topWarning(), // 'stopped': left on purpose, not lost
     info: micInfo(),
   });
 }
@@ -338,17 +358,52 @@ function setMuted(m) {
   log('mute', { on: m });
   state.muted = m;
   if (state.track) state.track.enabled = !m;
-  const b = $('mute');
-  b.classList.toggle('muted', m);
-  b.setAttribute('aria-pressed', String(m));
-  $('mute-label').textContent = m ? 'Muted - tap to unmute' : 'Mute';
+  render();
   sendState();
 }
 
-function setConn(text, cls) {
-  const el = $('conn');
-  el.textContent = text;
-  el.className = `pill ${cls || ''}`;
+function onMainButton() {
+  if (state.button === 'restart') reacquire(true);
+  else if (state.button === 'retry') {
+    log('try-again-tapped');
+    if (state.signal.connected) startPeer();
+    else state.signal.retryNow();
+  } else setMuted(!state.muted);
+}
+
+// ---------- the one screen ----------
+function render() {
+  if (state.stopped) return;
+  const key = topWarning();
+  const w = WARNINGS[key];
+  const name = !state.connected ? 'connecting' : state.muted ? 'muted' : state.paused ? 'paused' : state.active ? 'live' : 'ready';
+  const v = w ?? STATES[name];
+  const look = w ? w.state : name;
+  const live = $('live');
+  if (live.dataset.state !== look) log('screen', { state: look, warning: key });
+  live.dataset.state = look;
+  live.classList.toggle('long', !!w || !!v.long);
+  setText('word', v.word);
+
+  let text = v.text;
+  state.lostAt = key === 'conn-lost' ? state.lostAt ?? Date.now() : null;
+  if (state.lostAt && Date.now() - state.lostAt > 30_000) text += ' Check that this phone and the computer are on the same Wi-Fi.';
+  if (key === 'mic-ended' && state.restartFailed) text = 'It could not start again. Close this page and scan the code again.';
+  setText('state-text', text);
+
+  const notes = [];
+  if ((w || name === 'connecting') && state.muted) notes.push('This microphone stays muted.');
+  if (state.speaker) notes.push('This phone also plays the meeting.');
+  if (state.wakeNote && !w) notes.push(state.wakeNote);
+  setText('notes', notes.join(' '));
+
+  state.button = w?.button ?? (state.muted ? 'unmute' : 'mute');
+  setText('mute', BUTTONS[state.button]);
+  state.meterOn = !w && (name === 'live' || name === 'ready');
+}
+
+function setText(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
 }
 
 // ---------- warnings ----------
@@ -356,14 +411,14 @@ function addWarning(key) {
   if (state.stopped || state.warnings.has(key)) return;
   state.warnings.add(key);
   log('warning', { key });
-  renderWarning();
+  warningChanged();
   sendState();
 }
 
 function clearWarning(key) {
   if (!state.warnings.delete(key)) return;
   log('warning-cleared', { key });
-  renderWarning();
+  warningChanged();
   sendState();
 }
 
@@ -372,21 +427,10 @@ function topWarning() {
   return null;
 }
 
-function renderWarning() {
+function warningChanged() {
   const k = topWarning();
-  const box = $('warning');
-  if (!k) {
-    box.hidden = true;
-    state.shownWarning = null;
-    return;
-  }
-  const w = WARNINGS[k];
-  $('warning-title').textContent = w.title;
-  $('warning-text').textContent = w.text;
-  $('warning-action').hidden = !w.action;
-  box.classList.toggle('quiet', !!w.quiet);
-  box.hidden = false;
-  if (state.shownWarning !== k && !w.quiet) alarm();
+  render();
+  if (k && state.shownWarning !== k && !WARNINGS[k].quiet) alarm();
   state.shownWarning = k;
 }
 
@@ -427,10 +471,15 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------- wake lock ----------
+function setWakeNote(text) {
+  state.wakeNote = text;
+  render();
+}
+
 async function requestWakeLock() {
   if (!('wakeLock' in navigator)) {
     // iPhones before iOS 16.4
-    $('wake-state').textContent = 'Set Auto-Lock to Never in Settings';
+    setWakeNote('Set Auto-Lock to Never, or the screen locks.');
     return;
   }
   if (document.visibilityState !== 'visible' || state.wakeLock) return;
@@ -438,15 +487,15 @@ async function requestWakeLock() {
     const lock = await navigator.wakeLock.request('screen');
     state.wakeLock = lock;
     log('wake-lock', { on: true });
-    $('wake-state').textContent = 'Kept awake';
+    setWakeNote('');
     lock.addEventListener('release', () => {
       state.wakeLock = null;
       log('wake-lock', { on: false });
-      $('wake-state').textContent = 'May sleep - tap the page';
+      setWakeNote('Tap the screen to keep it awake.');
     });
   } catch (err) {
     log('wake-lock', { on: false, message: err?.message });
-    $('wake-state').textContent = 'Keep the screen on manually';
+    setWakeNote('Keep the screen on yourself.');
   }
 }
 document.addEventListener('click', () => {
@@ -456,7 +505,8 @@ document.addEventListener('click', () => {
 // ---------- meter ----------
 function meterLoop() {
   const buf = new Float32Array(1024);
-  const fill = $('meter-fill');
+  const ring = $('ring-level');
+  let shown = 0;
   const tick = () => {
     if (state.stopped) return;
     let db = -100;
@@ -468,9 +518,10 @@ function meterLoop() {
       state.peakDb = Math.max(state.peakDb ?? -100, db);
       state.lowDb = Math.min(state.lowDb ?? 0, db);
     }
-    const pct = Math.max(0, Math.min(100, ((db + 70) / 70) * 100));
-    fill.style.width = `${pct}%`;
-    fill.classList.toggle('hot', db > -10);
+    const level = state.meterOn ? Math.max(0, Math.min(1, (db + 60) / 60)) : 0;
+    shown = level > shown ? level : shown + (level - shown) * 0.08; // quick up, slow down
+    if (shown < 0.005) shown = 0;
+    ring.style.strokeDashoffset = RING * (1 - shown);
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -511,13 +562,13 @@ function round(v) {
 // ---------- stop ----------
 function stop(title, text) {
   state.stopped = true;
+  sendState();
   log('stopped', { title, text });
   closePeer();
   state.signal?.close();
   state.stream?.getTracks().forEach((t) => t.stop());
   state.wakeLock?.release().catch(() => {});
   state.warnings.clear();
-  $('warning').hidden = true;
   $('live').hidden = true;
   $('consent').hidden = true;
   $('ended').hidden = false;

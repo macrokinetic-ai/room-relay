@@ -341,6 +341,7 @@ function createSignalling(server, session, config, log) {
           case 'speaker':
           case 'recording':
           case 'active':
+          case 'paused':
             send(target.ws, { type: msg.type, on: !!msg.on });
             break;
           case 'kick':

@@ -48,10 +48,20 @@ export class SignalClient extends EventTarget {
       }
       this.dispatchEvent(new CustomEvent('down', { detail: { wasConnected: was } }));
       if (this.closed) return;
-      setTimeout(() => this.connect(), this.retryMs);
+      this.timer = setTimeout(() => this.connect(), this.retryMs);
       this.retryMs = Math.min(10_000, this.retryMs * 2);
     };
     ws.onerror = () => {};
+  }
+
+  /** Try again at once instead of waiting for the next retry. */
+  retryNow() {
+    if (this.closed || this.connected || this.fatal) return;
+    clearTimeout(this.timer);
+    const old = this.ws;
+    this.retryMs = 1000;
+    this.connect(); // the old socket's close event is ignored from here on
+    old?.close();
   }
 
   send(msg) {

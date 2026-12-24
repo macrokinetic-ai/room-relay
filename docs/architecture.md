@@ -78,7 +78,7 @@ phone mic ──getUserMedia──> Opus (mono, 32 kbps, FEC) ──WebRTC/LAN�
   load, the sound goes straight through.
 * **Output.** The result (mono) goes to `AudioContext.destination`,
   whose device is chosen with `AudioContext.setSinkId()`.
-* **Playback endpoint.** Exactly one: either the laptop (the meeting app plays
+* **Who plays the far end.** Exactly one: either the laptop (the meeting app plays
   the far end itself) or one chosen phone. For a phone, the hub puts the
   far-end track on that phone's existing transceiver with
   `RTCRtpSender.replaceTrack()` (no renegotiation) and every other phone gets
@@ -163,8 +163,8 @@ when the far end is talking, the room mics are muted ("gated").
 * While gated the output ramps to zero over 10 ms and the selector is frozen
   (levels are still tracked, but no switch happens), so the echo does not
   move the selection to the mic nearest the loudspeaker.
-* Modes: **Half-duplex** (default) with a manual override **Auto / Force open /
-  Force gated**, and **Headphones** (never gate) for the clean baseline when
+* Modes: **Pause the room microphones** (default) with a manual override **Automatic / Keep on /
+  Keep paused**, and **Never pause** (never gate) for the clean baseline when
   nobody in the room plays the far end out loud.
 
 Limits: the room cannot interrupt the far end (double-talk is lost on the
@@ -179,7 +179,7 @@ meeting audio does not reach the hub, nothing is gated.
 | WebRTC fails but the socket stays up | The hub releases that phone's input; the phone re-offers after 1 s. |
 | A remote stream stalls | Its level falls to digital silence; it stops being a candidate and the next talker wins normally. |
 | The hub page reloads | Phones get `hub-gone`, show "Hub not running", and re-offer on `hub-ready`. |
-| Capture stops on a phone (track `ended`/`mute`, page hidden, connection lost) | A full-screen flashing warning, vibration and a short beep; the state is also shown on the hub dashboard. The phone retries the microphone automatically and offers a restart button; the socket reconnects with back-off (1 s to 10 s). |
+| Capture stops on a phone (track `ended`/`mute`, page hidden, connection lost) | A full-screen message in red, vibration and a short beep; the state is also shown on the hub dashboard. The phone retries the microphone automatically and offers a restart button; the socket reconnects with back-off (1 s to 10 s). |
 | The screen would sleep | Screen Wake Lock where supported, re-acquired on `visibilitychange`. |
 | TLS certificate missing | The server refuses to start and prints how to create one with mkcert, or how to use the localhost-only HTTP mode. |
 

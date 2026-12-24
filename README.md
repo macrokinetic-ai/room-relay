@@ -34,7 +34,7 @@ simulated phones, synthetic voice-like audio, the hub's real output).
   shows a QR join link and relays WebRTC signalling. No audio goes through it.
 * **Phone page**: asks for consent, captures the microphone and streams it to
   the hub. Big mute button, level meter, keeps the screen awake where the
-  browser allows it, and warns loudly (flashing screen, vibration, beep) if the
+  browser allows it, and warns loudly (red message, vibration, beep) if the
   microphone stops, the page goes to the background or the connection drops.
   It reconnects by itself.
 * **Hub page**: receives every phone, runs the selector in an AudioWorklet and
@@ -69,14 +69,15 @@ npm start
 ```
 
 1. Open **https://localhost:8443/hub** in Chrome on the laptop and click
-   **Start hub**.
-2. Set **Output** to **BlackHole 2ch**, and choose BlackHole 2ch as the
+   **Start**.
+2. In **Sound settings** set **Send the room's sound to** to **BlackHole 2ch**, and choose BlackHole 2ch as the
    microphone in your meeting app.
 3. On each phone (on the same Wi-Fi, trusting the mkcert CA), scan the QR code
-   on the hub, open the link and tap **Allow microphone and join**. Keep the
+   on the hub, open the link and type a name such as Table 1 and tap
+   **Start microphone**. Keep the
    page open, in front and unlocked.
-4. Optional: choose a **Far-end audio** source so the phones are muted while
-   the remote side talks (half-duplex), or **Never muted** mode for no gating.
+4. Optional: choose a **Listen to the people online from** source so the phones are muted while
+   the remote side talks (half-duplex), or **Never pause** for no gating.
 
 ## What works
 
@@ -95,7 +96,7 @@ npm start
 * Output to a chosen device (`setSinkId`), so the meeting app sees a single
   microphone.
 * Half-duplex gating from a far-end source (an input device or a browser tab),
-  with a manual override (auto / force open / force gated) and a *Never muted*
+  with a manual override (automatic / keep on / keep paused) and a *Never pause*
   mode for headphones.
 * One playback endpoint: the laptop, or one chosen phone as the speaker. The
   chosen phone gets the far end back by itself after a dropped connection or a
@@ -128,7 +129,7 @@ npm start
   says what happens to the audio.
 * **Nothing is recorded** by default. Audio goes from the phones to the hub
   over the local network and on to the output device you chose; it is not
-  stored. The hub has a **test recording** button: while it is on, every phone
+  stored. The hub has a **Record a test** button: while it is on, every phone
   shows a red "Recording" bar, and the files are saved only on the hub computer.
   (The simulator records the hub's output only in its test mode, on
   your machine, to make the demo.)
@@ -173,7 +174,7 @@ It checks:
 * only the selected phone's tone is in the output (the others at least 30 dB
   lower), and phones overlap only inside crossfades;
 * half-duplex gating: gated while the far end talks, reopened after, and kept
-  open with **Force open**.
+  open with **Keep the microphones on**.
 
 It prints a PASS/FAIL summary and exits non-zero on failure. GitHub Actions
 runs `npm test`, `npm run sim` and `npm run sim:speaker` on Ubuntu and macOS with Node.js 24.

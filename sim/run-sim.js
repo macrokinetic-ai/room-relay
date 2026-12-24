@@ -74,7 +74,7 @@ async function main() {
   if (verbose) hub.on('console', (m) => log('hub:', m.text()));
   await hub.goto(`${base}/hub?test=1`);
   await hub.waitForFunction(() => window.__rr && window.__rr.started, null, { timeout: 20000, polling: 200 }).catch(async (err) => {
-    const why = await hub.evaluate(() => [document.getElementById('engine-state')?.textContent, document.getElementById('start-error')?.textContent]);
+    const why = await hub.evaluate(() => [document.getElementById('status')?.textContent, document.getElementById('start-error')?.textContent]);
     throw new Error(`hub did not start: ${why.join(' / ')} (${err.message})`);
   });
   const markers = Object.fromEntries(PHONES.filter((p) => p.marker).map((p) => [p.name, p.marker]));
